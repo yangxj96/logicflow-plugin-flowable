@@ -1,23 +1,24 @@
+import { BaseSchema } from "../../base";
 import { Property } from "../../types";
-import { NODE_TYPE_NAMES, NODE_TYPES } from "../../../../core/constants";
 
 /**
- * 开始四件Schema定义
+ * 开始事件 Schema
  */
 export const StartEventSchema: Property[] = [
+    ...BaseSchema,
     {
-        field: "id",
-        label: "ID",
+        field: "flowable:initiator",
+        label: "发起人",
         type: "inline",
         component: "string",
         default: ""
     },
     {
-        field: "name",
-        label: "名称",
+        field: "flowable:formKey",
+        label: "表单Key",
         type: "inline",
         component: "string",
-        default: NODE_TYPE_NAMES[NODE_TYPES.START_EVENT]
+        default: ""
     },
     {
         field: "document",
