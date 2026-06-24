@@ -13,11 +13,13 @@ export class TaskBaseModel extends RectNodeModel {
         this.height = 70;
         this.radius = 8;
 
-        // 允许连入 / 连出（任务节点默认双向均可连接）
+        // 不允许缩放
+        this.resizable = false;
+        // 允许连入 / 连出
         this.isAllowIncoming = true;
         this.isAllowOutgoing = true;
 
-        // 直接在实例上设置连接规则（避免 LogicFlow 缓存空数组后绕过 getter）
+        // 直接在实例上设置连接规则
         this.applyConnectRules();
     }
 

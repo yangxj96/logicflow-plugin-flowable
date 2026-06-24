@@ -15,8 +15,9 @@ export class EndEventModel extends CircleNodeModel {
     constructor(data: any, graphModel: any) {
         super(data, graphModel);
         this.r = 26;
+        this.resizable = false;
 
-        // 结束事件：只进不出（锚点层面阻止出线）
+        // 结束事件：只进不出
         this.isAllowIncoming = true;
         this.isAllowOutgoing = false;
 
