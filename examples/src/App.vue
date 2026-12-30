@@ -95,28 +95,34 @@ function handleImport() {
 </script>
 
 <template>
-    <el-row class="box">
-        <el-col :span="4" style="height: 100%">
-            <div ref="graph" style="height: 100%" />
-        </el-col>
-        <el-col :span="15" style="height: 100%">
-            <div ref="container" style="height: 100%" />
-        </el-col>
-        <el-col :span="5" style="height: 100%">
-            <div ref="property" style="height: 100%" />
-        </el-col>
-    </el-row>
+    <div class="flowable-example">
+        <aside ref="graph" class="dnd-panel" />
+        <main ref="container" class="canvas-panel" />
+        <aside ref="property" class="property-panel" />
+    </div>
 </template>
 
 <style>
-body {
-    padding: 0;
+html,
+body,
+#app {
+    height: 100%;
     margin: 0;
 }
 
-.box {
-    width: 100vw;
-    height: 99vh;
+.flowable-example {
+    display: grid;
+    grid-template-columns: clamp(220px, 16vw, 280px) minmax(0, 1fr) clamp(280px, 22vw, 340px);
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    overflow: hidden;
+}
+
+.flowable-example > * {
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
 }
 
 /* 导入图标 */
