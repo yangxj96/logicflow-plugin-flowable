@@ -196,6 +196,9 @@ export default class FlowablePlugin {
      */
     destroy() {
         if (this.destroyed) return;
+
+        // 释放面板前先落盘待写入表单，避免最后一次编辑丢失
+        this.flush();
         this.destroyed = true;
 
         this.propertyPanel?.dispose();

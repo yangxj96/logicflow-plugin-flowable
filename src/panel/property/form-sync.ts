@@ -17,7 +17,12 @@ export interface FormSyncController {
     flush(): void;
 
     /**
-     * 取消待处理写入
+     * 丢弃待处理写入
+     */
+    cancel(): void;
+
+    /**
+     * 释放控制器并丢弃待处理写入
      */
     dispose(): void;
 }
@@ -25,7 +30,7 @@ export interface FormSyncController {
 /**
  * 创建防抖持久化控制器。
  *
- * 目标 ID 在调用 sync 时固定，避免用户切换节点后把旧表单写到新目标；
+ * 待写入内容按目标 ID 分别保存，避免切换目标后覆盖旧目标的待写入表单；
  * dispose 后不再产生写入，防止销毁后的迟到定时器产生副作用。
  */
 export function createFormSync(options: {
@@ -35,29 +40,35 @@ export function createFormSync(options: {
 }): FormSyncController {
     const { isDisposed, write, delay = 200 } = options;
     let timer: ReturnType<typeof setTimeout> | null = null;
-    let pending: { targetId: string; model: FormModel } | null = null;
+    const pending = new Map<string, FormModel>();
 
-    const clear = () => {
-        if (timer) {
-            clearTimeout(timer);
-            timer = null;
-        }
-        pending = null;
+    const clearTimer = () => {
+        if (!timer) return;
+        clearTimeout(timer);
+        timer = null;
+    };
+
+    const cancel = () => {
+        clearTimer();
+        pending.clear();
     };
 
     const flush = () => {
-        if (!pending || isDisposed()) {
-            clear();
+        clearTimer();
+        if (isDisposed()) {
+            pending.clear();
             return;
         }
-        const { targetId, model } = pending;
-        clear();
-        write(targetId, model);
+        const entries = Array.from(pending.entries());
+        pending.clear();
+        for (const [targetId, model] of entries) {
+            write(targetId, model);
+        }
     };
 
     const sync = (model: FormModel, targetId: string) => {
         if (isDisposed()) return;
-        pending = { targetId, model };
+        pending.set(targetId, model);
         if (timer) clearTimeout(timer);
         timer = setTimeout(flush, delay);
     };
@@ -65,6 +76,7 @@ export function createFormSync(options: {
     return {
         sync,
         flush,
-        dispose: clear
+        cancel,
+        dispose: cancel
     };
 }

@@ -9,10 +9,11 @@ import type LogicFlow from "@logicflow/core";
  * 注册属性面板相关事件
  */
 export function registerPropertyEvents(options: PropertyEventOptions): () => void {
-    const { lf, app, state } = options;
+    const { lf, app, state, syncForm } = options;
 
     // ===== 节点点击 =====
     const handleNodeClick = ({ data }: { data: LogicFlow.NodeData }) => {
+        syncForm.flush();
         state.pickerGuard.invalidateAll();
         run(() => {
             state.mode.value = "node";
@@ -24,6 +25,7 @@ export function registerPropertyEvents(options: PropertyEventOptions): () => voi
 
     // ===== 边点击 =====
     const handleEdgeClick = ({ data }: { data: LogicFlow.EdgeData }) => {
+        syncForm.flush();
         state.pickerGuard.invalidateAll();
         run(() => {
             state.mode.value = "edge";
@@ -35,6 +37,7 @@ export function registerPropertyEvents(options: PropertyEventOptions): () => voi
 
     // ===== 画布点击 =====
     const handleBlankClick = () => {
+        syncForm.flush();
         state.pickerGuard.invalidateAll();
         run(() => {
             state.mode.value = "process";
@@ -51,8 +54,20 @@ export function registerPropertyEvents(options: PropertyEventOptions): () => voi
         });
     };
 
+    // 图数据被整体替换（导入 XML、外部 lf.render 等）后，旧选中元素已不存在，
+    // 需要重置面板并丢弃旧表单的待写入内容，避免写入新图或同 ID 节点。
+    const handleGraphReplace = () => {
+        syncForm.cancel();
+        state.pickerGuard.invalidateAll();
+        run(() => {
+            reset();
+            state.process.value = { ...getProcessContext(lf) };
+        });
+    };
+
     // ===== 新增节点（DND / add）=====
     const handleNodeAdd = ({ data }: { data: LogicFlow.NodeData }) => {
+        syncForm.flush();
         lf.selectElementById(data.id);
 
         state.pickerGuard.invalidateAll();
@@ -66,6 +81,7 @@ export function registerPropertyEvents(options: PropertyEventOptions): () => voi
 
     // ===== 新增边 =====
     const handleEdgeAdd = ({ data }: { data: LogicFlow.EdgeData }) => {
+        syncForm.flush();
         lf.selectElementById(data.id);
 
         state.pickerGuard.invalidateAll();
@@ -79,6 +95,7 @@ export function registerPropertyEvents(options: PropertyEventOptions): () => voi
 
     // ===== 删除时重置 =====
     const handleDelete = ({ data }: { data: FlowElementData }) => {
+        syncForm.flush();
         state.pickerGuard.invalidateAll();
         run(() => {
             if (state.currentNode.value?.id === data.id) {
@@ -89,6 +106,33 @@ export function registerPropertyEvents(options: PropertyEventOptions): () => voi
             }
         });
     };
+
+    // LogicFlow 的 undo/redo 直接调用 graphDataToModel 替换整张图，不触发 graph:rendered；
+    // 在方法外层包装以同步重置属性面板并丢弃旧图的待写入表单。
+    type Undo = typeof lf.undo;
+    type Redo = typeof lf.redo;
+    const originalUndo = lf.undo;
+    const originalRedo = lf.redo;
+    const resetAfterHistoryReplace = () => {
+        state.pickerGuard.invalidateAll();
+        run(() => {
+            reset();
+        });
+    };
+    const handleUndo = (...args: Parameters<Undo>): ReturnType<Undo> => {
+        syncForm.cancel();
+        const result = originalUndo.apply(lf, args);
+        resetAfterHistoryReplace();
+        return result;
+    };
+    const handleRedo = (...args: Parameters<Redo>): ReturnType<Redo> => {
+        syncForm.cancel();
+        const result = originalRedo.apply(lf, args);
+        resetAfterHistoryReplace();
+        return result;
+    };
+    lf.undo = handleUndo;
+    lf.redo = handleRedo;
 
     function reset() {
         state.mode.value = "process";
@@ -108,6 +152,7 @@ export function registerPropertyEvents(options: PropertyEventOptions): () => voi
     lf.on("edge:click", handleEdgeClick);
     lf.on("blank:click", handleBlankClick);
     lf.on("process:change", handleProcessChange);
+    lf.on("graph:rendered", handleGraphReplace);
     lf.on("node:add", handleNodeAdd);
     lf.on("node:dnd-add", handleNodeAdd);
     lf.on("edge:add", handleEdgeAdd);
@@ -116,10 +161,13 @@ export function registerPropertyEvents(options: PropertyEventOptions): () => voi
 
     return () => {
         state.pickerGuard.invalidateAll();
+        if (lf.undo === handleUndo) lf.undo = originalUndo;
+        if (lf.redo === handleRedo) lf.redo = originalRedo;
         lf.off("node:click", handleNodeClick);
         lf.off("edge:click", handleEdgeClick);
         lf.off("blank:click", handleBlankClick);
         lf.off("process:change", handleProcessChange);
+        lf.off("graph:rendered", handleGraphReplace);
         lf.off("node:add", handleNodeAdd);
         lf.off("node:dnd-add", handleNodeAdd);
         lf.off("edge:add", handleEdgeAdd);

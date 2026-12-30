@@ -70,15 +70,6 @@ export function fromBpmnXml(xmlString: string, lf: LogicFlow): ImportResult {
     const processName = processEl.getAttribute("name") || "导入流程";
     const isExecutable = processEl.getAttribute("isExecutable") !== "false";
 
-    // 更新流程上下文
-    const ctx = getProcessContext(lf);
-    ctx.id = processId;
-    ctx.name = processName;
-    ctx.isExecutable = isExecutable;
-    // 通知属性面板刷新流程级表单。上下文对象本身不是 Vue 响应式对象，
-    // 仅修改字段不会触发已经挂载的属性面板更新。
-    lf.emit("process:change", { data: { ...ctx } });
-
     // 5. 收集所有流程元素
     const nodes: ImportedNode[] = [];
     const edges: ImportedEdge[] = [];
@@ -115,6 +106,16 @@ export function fromBpmnXml(xmlString: string, lf: LogicFlow): ImportResult {
         }
     }
 
+    // 过滤引用了未导入节点的悬空连线，避免 lf.render 创建边时异常
+    const importedNodeIds = new Set(nodes.map(node => node.id));
+    const validEdges = edges.filter(edge => {
+        const valid = importedNodeIds.has(edge.sourceNodeId) && importedNodeIds.has(edge.targetNodeId);
+        if (!valid) {
+            console.warn(`[flowable] 忽略引用了未导入节点的连线 "${edge.id}"`);
+        }
+        return valid;
+    });
+
     // 6. 读取 BPMN DI 位置信息，有则使用，无则自动布局
     const diPositions = readBpmnDi(definitions);
     if (diPositions.shapes.size > 0) {
@@ -122,48 +123,206 @@ export function fromBpmnXml(xmlString: string, lf: LogicFlow): ImportResult {
     } else {
         autoLayout(nodes);
     }
-    applyEdgeWaypoints(edges, diPositions);
+    applyEdgeWaypoints(validEdges, diPositions);
 
-    // 7. 渲染到画布
-    lf.render({
-        nodes: nodes as LogicFlow.NodeConfig[],
-        edges
-    });
-    alignImportedEdgeEndpoints(lf, edges);
+    // 7. 渲染到画布；渲染成功后再提交流程上下文，失败时不污染原上下文
+    const ctx = getProcessContext(lf);
+    try {
+        lf.render({
+            nodes: nodes as LogicFlow.NodeConfig[],
+            edges: validEdges
+        });
+        alignImportedEdgeEndpoints(lf, validEdges);
+    } catch (error) {
+        return {
+            success: false,
+            message: `导入渲染失败: ${error instanceof Error ? error.message : String(error)}`
+        };
+    }
+
+    ctx.id = processId;
+    ctx.name = processName;
+    ctx.isExecutable = isExecutable;
+    // 通知属性面板刷新流程级表单。上下文对象本身不是 Vue 响应式对象，
+    // 仅修改字段不会触发已经挂载的属性面板更新。
+    lf.emit("process:change", { data: { ...ctx } });
 
     return {
         success: true,
-        message: `成功导入流程 "${processName}"，共 ${nodes.length} 个节点、${edges.length} 条连线`,
+        message: `成功导入流程 "${processName}"，共 ${nodes.length} 个节点、${validEdges.length} 条连线`,
         processName,
         nodes: nodes as LogicFlow.NodeConfig[],
-        edges
+        edges: validEdges
     };
 }
 
+interface ParsedAttribute {
+    name: string;
+    raw: string;
+}
+
 /**
- * 去除 XML 中重复的属性（保留第一次出现）
+ * 去除 XML 中重复的属性（保留第一次出现）。
+ *
+ * 逐字符扫描而不是整段正则替换：跳过注释、CDATA、处理指令和 DOCTYPE，
+ * 并在解析开始标签时识别属性引号范围，避免把属性值或脚本内容中的
+ * `<`、`>`、`/` 当作标签边界。
  */
 function dedupeAttrs(xml: string): string {
-    // 匹配 XML 开始标签（含自闭合），对属性去重保留首次出现
-    // 匹配: <tagName attrs > 或 <ns:tagName attrs />（不含 </closing>）
-    return xml.replace(/<([\w:]+)((?:\s[^/>]*?)?)\s*\/?>/g, (_match, tag, attrsStr) => {
-        if (!attrsStr.trim()) return _match; // 无属性，不改
+    const len = xml.length;
+    let out = "";
+    let i = 0;
+
+    const copyUntil = (marker: string, from: number): number => {
+        const index = xml.indexOf(marker, from);
+        const end = index === -1 ? len : index + marker.length;
+        out += xml.slice(i, end);
+        return end;
+    };
+
+    while (i < len) {
+        if (xml[i] !== "<") {
+            const next = xml.indexOf("<", i);
+            const end = next === -1 ? len : next;
+            out += xml.slice(i, end);
+            i = end;
+            continue;
+        }
+
+        if (xml.startsWith("<!--", i)) {
+            i = copyUntil("-->", i + 4);
+            continue;
+        }
+        if (xml.startsWith("<![CDATA[", i)) {
+            i = copyUntil("]]>", i + 9);
+            continue;
+        }
+        if (xml.startsWith("<?", i)) {
+            i = copyUntil("?>", i + 2);
+            continue;
+        }
+        if (xml.startsWith("<!", i)) {
+            // DOCTYPE 等声明：跳过引号与方括号内部，直到顶层 `>`
+            let j = i + 2;
+            let quote = "";
+            let depth = 0;
+            while (j < len) {
+                const c = xml[j];
+                if (quote) {
+                    if (c === quote) quote = "";
+                } else if (c === '"' || c === "'") {
+                    quote = c;
+                } else if (c === "[") {
+                    depth++;
+                } else if (c === "]") {
+                    depth = Math.max(0, depth - 1);
+                } else if (c === ">" && depth === 0) {
+                    j++;
+                    break;
+                }
+                j++;
+            }
+            out += xml.slice(i, j);
+            i = j;
+            continue;
+        }
+        if (xml[i + 1] === "/") {
+            const endIndex = xml.indexOf(">", i + 2);
+            const end = endIndex === -1 ? len : endIndex + 1;
+            out += xml.slice(i, end);
+            i = end;
+            continue;
+        }
+
+        // 解析真实开始标签
+        let j = i + 1;
+        while (j < len && !/[\s/>]/.test(xml[j])) j++;
+        const tagName = xml.slice(i + 1, j);
+        if (!tagName) {
+            out += "<";
+            i++;
+            continue;
+        }
+
+        const attrs: ParsedAttribute[] = [];
+        let cursor = j;
+        let closed = false;
+        let selfClosing = false;
+        let malformed = false;
+
+        while (cursor < len) {
+            while (cursor < len && /\s/.test(xml[cursor])) cursor++;
+            if (cursor >= len) break;
+            if (xml[cursor] === ">") {
+                cursor++;
+                closed = true;
+                break;
+            }
+            if (xml[cursor] === "/" && xml[cursor + 1] === ">") {
+                cursor += 2;
+                closed = true;
+                selfClosing = true;
+                break;
+            }
+
+            const nameStart = cursor;
+            while (cursor < len && !/[\s=/>]/.test(xml[cursor])) cursor++;
+            const name = xml.slice(nameStart, cursor);
+            if (!name) {
+                malformed = true;
+                break;
+            }
+            while (cursor < len && /\s/.test(xml[cursor])) cursor++;
+            if (xml[cursor] !== "=") {
+                malformed = true;
+                break;
+            }
+            cursor++;
+            while (cursor < len && /\s/.test(xml[cursor])) cursor++;
+            const quote = xml[cursor];
+            if (quote !== '"' && quote !== "'") {
+                malformed = true;
+                break;
+            }
+            cursor++;
+            const valueStart = cursor;
+            while (cursor < len && xml[cursor] !== quote) cursor++;
+            if (cursor >= len) {
+                malformed = true;
+                break;
+            }
+            const value = xml.slice(valueStart, cursor);
+            cursor++;
+            attrs.push({ name, raw: `${name}=${quote}${value}${quote}` });
+        }
+
+        if (!closed || malformed) {
+            out += "<";
+            i++;
+            continue;
+        }
 
         const seen = new Set<string>();
-        const unique: string[] = [];
-        const attrRegex = /(\S+?)\s*=\s*("[^"]*"|'[^']*')/g;
-        let m: RegExpExecArray | null;
-        while ((m = attrRegex.exec(attrsStr)) !== null) {
-            const name = m[1];
-            if (!name) continue;
-            if (!seen.has(name)) {
-                seen.add(name);
-                unique.push(m[0]);
+        const unique: ParsedAttribute[] = [];
+        let duplicate = false;
+        for (const attr of attrs) {
+            if (seen.has(attr.name)) {
+                duplicate = true;
+                continue;
             }
+            seen.add(attr.name);
+            unique.push(attr);
         }
-        const suffix = _match.endsWith("/>") ? " />" : ">";
-        return `<${tag}${unique.length ? " " + unique.join(" ") : ""}${suffix}`;
-    });
+
+        if (!duplicate) {
+            out += xml.slice(i, cursor);
+        } else {
+            out += `<${tagName}${unique.map(attr => ` ${attr.raw}`).join("")}${selfClosing ? " />" : ">"}`;
+        }
+        i = cursor;
+    }
+
+    return out;
 }
 
 /**

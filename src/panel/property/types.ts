@@ -4,6 +4,7 @@ import { type PickerType, type Property } from "../../features/schema/types";
 import { type App, type ComputedRef, type Ref, type VNode } from "vue";
 import { type FormInstance } from "element-plus";
 import { type PickerRequestGuard } from "./picker-request";
+import { type FormSyncController } from "./form-sync";
 
 /**
  * 初始化数据
@@ -82,6 +83,7 @@ export interface PropertyEventOptions {
     lf: LogicFlow;
     app: App;
     state: PropertyPanelState;
+    syncForm: FormSyncController;
 }
 
 /**

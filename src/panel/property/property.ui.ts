@@ -22,15 +22,16 @@ export function createPropertyPanel(lf: LogicFlow, pickers: PickerType[], contro
 
             const state = usePropertyPanel(lf, pickers);
 
+            // 创建渲染上下文（computed 在 setup 中创建）
+            const { render, syncForm } = usePropertyRender(state);
+
             // 注册属性面板切换事件
             const disposeEvents = registerPropertyEvents({
                 lf,
                 app,
-                state
+                state,
+                syncForm
             } as PropertyEventOptions);
-
-            // 创建渲染上下文（computed 在 setup 中创建）
-            const { render, syncForm } = usePropertyRender(state);
 
             const dispose = () => {
                 if (state.disposed.value) return;
