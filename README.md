@@ -435,7 +435,7 @@ pnpm dev
 - [LogicFlow](https://logicflow.org/)
 - [Flowable](https://www.flowable.org/)
 - [GitHub 仓库](https://github.com/yangxj96/logicflow-plugin-flowable)
-- [Spectra 流程建模文档](https://github.com/yangxj96/spectra/blob/master/docs/流程设计器/01-流程建模插件.md)
+- [项目文档](./docs/README.md)
 
 ## 许可证
 
