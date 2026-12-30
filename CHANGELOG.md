@@ -4,6 +4,47 @@
 
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.1.3] - 2026-12-30
+
+### Added
+
+- 边界事件「附加到」新增 `activity` Picker：默认内置画布活动节点选择器，支持通过 `pickers` 外接覆盖；新增公共 `PickerOption` 类型与 `PickerRequestPayload.options`
+- 边界事件导出宿主校验与导入告警，支持 `attachedToRefLabel` 宿主名称回填
+- 连线右键“设置为默认流”写回源网关 `default`
+- 引入 Vitest + jsdom 回归测试体系与 `pnpm test` 命令
+
+### Changed
+
+- BPMN DI 节点 Bounds 按中心点换算左上角并使用节点实际尺寸；顺序流 waypoint 优先使用 `pointsList` / `startPoint` / `endPoint`
+- 导出前校验：无边界的边界事件、事件定义互斥、网关默认流、悬空顺序流、嵌套子流程不再静默输出非法 XML
+- 事件定义导入保留原始子元素 XML 往返；`documentation` 子元素优先输出；CDATA 拆分 `]]>`
+- 顺序流 `skipExpression` 使用 `flowable:skipExpression` 并完整导入文档字段；网关 `default` 随边 ID 规范化映射
+- `flowable:exclusive` 默认值调整为 `true`（与 Flowable 一致）
+- `id`、`sourceRef`、`targetRef` 改为只读展示，属性面板活动选择器随图数据刷新
+- 流程 `isExecutable` 在流程上下文中归一化为 boolean
+- 示例页修复核心样式引入与三栏布局，补充卸载销毁、Picker 取消与 pointer 拖拽
+
+### Fixed
+
+- 修复 BPMN DI 导出坐标偏移与尺寸回退、`isExecutable="false"` 被改写、`cancelActivity="false"` 丢失
+- 修复 children 布尔子元素默认错误输出与事件定义往返丢失
+- 修复 `dedupeAttrs` 破坏 CDATA/注释/含 `>` 或 `/` 的属性；修复导入悬空边与 `lf.render` 异常污染上下文
+- 修复流程 `category`/`documentation`、顺序流 `skipExpression`/`documentation` 导入丢失及无名节点名称污染
+- 修复属性面板防抖同步丢编辑、导入/撤销重做后面板旧状态、右键删除绕过 `guards.beforeDelete` 与 DynamicGroup 递归溢出
+- 修复节点 `form/schemas` 初始化不一致、子流程尺寸展开不一致、网关名称不显示、连线调整被规则误拒
+
+## [0.1.2] - 2026-08-17
+
+### Fixed
+
+- 修复 BPMN ID 与流程属性同步问题
+- 修复导入连线锚点与箭头显示问题
+
+### Changed
+
+- 收敛流程模型类型边界并调整对等依赖版本
+- 更新示例配置与使用文档
+
 ## [0.1.1] - 2026-08-03
 
 ### Fixed
