@@ -8,6 +8,13 @@ export interface BpmnProperties extends LogicFlow.PropertiesType {
     schemas?: Property[];
     rules?: Record<string, unknown>;
     name?: string;
+    /** DynamicGroup 容器成员 ID（嵌入式子流程使用） */
+    children?: string[];
+    /** 节点 / 容器尺寸 */
+    width?: number;
+    height?: number;
+    /** 子流程是否折叠（DynamicGroup 使用） */
+    isCollapsed?: boolean;
 }
 
 export type BpmnNodeConfig = LogicFlow.NodeConfig<BpmnProperties>;

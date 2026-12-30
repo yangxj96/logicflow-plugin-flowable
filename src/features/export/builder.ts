@@ -304,20 +304,6 @@ export function toBpmnXml(lf: LogicFlow): string {
         return data;
     });
 
-    // 暂不支持嵌套子流程导出：禁止把子流程内部节点静默平铺到 process
-    const nestedGroupNode = nodes.find(node => {
-        const children = (node as unknown as { children?: unknown }).children;
-        return Array.isArray(children) && children.length > 0;
-    });
-    if (nestedGroupNode) {
-        const name = String(
-            getTextValue(nestedGroupNode.text) ??
-                (nestedGroupNode.properties as BpmnProperties | undefined)?.form?.name ??
-                nestedGroupNode.id
-        );
-        throw new Error(`当前版本暂不支持导出包含子节点的子流程（"${name}"），请先将子节点移出子流程容器`);
-    }
-
     // 获取流程上下文
     const process = getProcessContext(lf);
     const usedIds = new Set<string>();
@@ -346,7 +332,90 @@ export function toBpmnXml(lf: LogicFlow): string {
             targetNodeId: normalizeNodeReference(edge.targetNodeId, nodeIdMap)
         };
     });
+
+    // 子流程容器结构：建立“子节点 → 所属容器”映射，并校验成员关系
+    const normalizedNodeById = new Map(normalizedNodes.map(node => [String(node.id), node]));
+    const parentByChild = new Map<string, string>();
+    const childrenByParent = new Map<string, string[]>();
+
+    for (const node of normalizedNodes) {
+        const rawChildren =
+            (node as unknown as { children?: unknown }).children ??
+            (node.properties as BpmnProperties | undefined)?.children;
+        if (!Array.isArray(rawChildren) || rawChildren.length === 0) continue;
+
+        const nodeId = String(node.id);
+        if (node.type !== NODE_TYPES.SUB_PROCESS) {
+            throw new Error(`只有嵌入式子流程可以包含子节点（"${getNodeLabel(node)}"）`);
+        }
+
+        const childIds: string[] = [];
+        for (const rawChild of rawChildren) {
+            const originalChildId = String(rawChild ?? "");
+            if (!originalChildId) continue;
+            // 子节点成员保存的是画布原始 ID，需要跟随节点 ID 规范化一起映射
+            const childId = nodeIdMap.get(originalChildId) ?? originalChildId;
+            if (childId === nodeId) {
+                throw new Error(`子流程「${getNodeLabel(node)}」不能包含自身`);
+            }
+            const childNode = normalizedNodeById.get(childId);
+            if (!childNode) {
+                throw new Error(`子流程「${getNodeLabel(node)}」引用了不存在的子节点：${childId}`);
+            }
+            const existingParent = parentByChild.get(childId);
+            if (existingParent && existingParent !== nodeId) {
+                throw new Error(`节点「${getNodeLabel(childNode)}」不能同时属于多个子流程`);
+            }
+            if (!childIds.includes(childId)) {
+                parentByChild.set(childId, nodeId);
+                childIds.push(childId);
+            }
+        }
+        childrenByParent.set(nodeId, childIds);
+    }
+
+    // 子流程不允许循环嵌套
+    for (const nodeId of normalizedNodeById.keys()) {
+        const visited = new Set<string>();
+        let current: string | undefined = nodeId;
+        while (current) {
+            if (visited.has(current)) {
+                const cyclicNode = normalizedNodeById.get(current);
+                throw new Error(`子流程嵌套存在循环引用（"${cyclicNode ? getNodeLabel(cyclicNode) : current}"）`);
+            }
+            visited.add(current);
+            current = parentByChild.get(current);
+        }
+    }
+
     const normalizedNodeIds = new Set(normalizedNodes.map(node => node.id));
+    const ROOT_CONTAINER = "__flowable_process_root__";
+    const edgesByContainer = new Map<string, typeof normalizedEdges>();
+
+    for (const edge of normalizedEdges) {
+        const sourceExists = normalizedNodeIds.has(edge.sourceNodeId);
+        const targetExists = normalizedNodeIds.has(edge.targetNodeId);
+        // 悬空边在写出阶段按原有校验顺序报错，这里先归入根容器
+        if (!sourceExists || !targetExists) {
+            const list = edgesByContainer.get(ROOT_CONTAINER) ?? [];
+            list.push(edge);
+            edgesByContainer.set(ROOT_CONTAINER, list);
+            continue;
+        }
+        const sourceContainer = parentByChild.get(String(edge.sourceNodeId)) ?? ROOT_CONTAINER;
+        const targetContainer = parentByChild.get(String(edge.targetNodeId)) ?? ROOT_CONTAINER;
+        if (sourceContainer !== targetContainer) {
+            const edgeSchemas = (edge.properties?.schemas ?? getSchemaByType(edge.type)) as Property[];
+            const edgeForm = getFormData(edge, edgeSchemas);
+            throw new Error(
+                `顺序流「${String(edgeForm.name || edge.id)}」不能跨越子流程边界，请将连线两端放在同一流程或同一子流程内`
+            );
+        }
+        const list = edgesByContainer.get(sourceContainer) ?? [];
+        list.push(edge);
+        edgesByContainer.set(sourceContainer, list);
+    }
+
     const processForm: FormModel = {
         id: processId,
         name: process.name,
@@ -381,90 +450,101 @@ export function toBpmnXml(lf: LogicFlow): string {
     const processDocs = buildChildren(processForm, ProcessSchema, 2);
 
     lines.push("");
-    if (processDocs) {
-        lines.push(`${indent(1)}<process ${processAttrStr.trim()}>`);
-        lines.push(processDocs);
-    } else {
-        lines.push(`${indent(1)}<process ${processAttrStr.trim()}>`);
-    }
+    lines.push(`${indent(1)}<process ${processAttrStr.trim()}>`);
+    if (processDocs) lines.push(processDocs);
 
-    // 节点
-    for (const node of normalizedNodes) {
-        const tagName = getTagName(node.type);
-        if (!tagName || tagName === "sequenceFlow") continue;
+    const buildContainerElements = (containerId: string, level: number): string => {
+        const content: string[] = [];
+        const containerNodes = normalizedNodes.filter(
+            node => (parentByChild.get(String(node.id)) ?? ROOT_CONTAINER) === containerId
+        );
 
-        const schemas = (node.properties?.schemas ?? getSchemaByType(node.type)) as Property[];
-        const form = getFormData(node, schemas);
+        for (const node of containerNodes) {
+            const tagName = getTagName(node.type);
+            if (!tagName || tagName === "sequenceFlow") continue;
 
-        // 边界事件必须指向当前流程中的宿主活动，同时同步导出后的节点 id
-        if (node.type === NODE_TYPES.BOUNDARY_EVENT) {
-            const nodeName = String(form.name || node.id);
-            const rawHostId = String(form.attachedToRef ?? "").trim();
-            if (!rawHostId) {
-                throw new Error(`边界事件「${nodeName}」缺少宿主活动，请先选择「附加到」`);
-            }
-            const hostId = normalizeNodeReference(rawHostId, nodeIdMap);
-            const host = normalizedNodes.find(item => item.id === hostId);
-            if (!host) {
-                throw new Error(`边界事件「${nodeName}」的宿主活动不存在：${rawHostId}`);
-            }
-            if (!isActivityNodeType(host.type)) {
-                throw new Error(`边界事件「${nodeName}」只能附加到任务、子流程等活动节点`);
-            }
-            form.attachedToRef = hostId;
-        }
+            const schemas = (node.properties?.schemas ?? getSchemaByType(node.type)) as Property[];
+            const form = getFormData(node, schemas);
 
-        // 一个事件只能启用一个事件定义
-        const enabledEventDefinitions = schemas.filter(schema => {
-            if (!EVENT_DEFINITION_FIELDS.has(schema.field) || schema.component !== "boolean") return false;
-            const value = form[schema.field];
-            return value === true || value === "true";
-        });
-        if (enabledEventDefinitions.length > 1) {
-            throw new Error(`事件「${String(form.name || node.id)}」只能启用一个事件定义`);
-        }
-
-        // 网关默认流引用随导出边 ID 规范化并校验必须是当前网关的出线
-        if (schemas.some(schema => schema.field === "default" && schema.type === "inline")) {
-            const rawDefault = String(form.default ?? "").trim();
-            if (rawDefault) {
-                const gatewayName = String(form.name || node.id);
-                const defaultEdgeId =
-                    edgeIdMap.get(rawDefault) ??
-                    (normalizedEdges.some(edge => edge.id === rawDefault) ? rawDefault : "");
-                const defaultEdge = normalizedEdges.find(edge => edge.id === defaultEdgeId);
-                if (!defaultEdge) {
-                    throw new Error(`网关「${gatewayName}」的默认流不存在：${rawDefault}`);
+            // 边界事件必须指向当前流程中的宿主活动，同时同步导出后的节点 id
+            if (node.type === NODE_TYPES.BOUNDARY_EVENT) {
+                const nodeName = String(form.name || node.id);
+                const rawHostId = String(form.attachedToRef ?? "").trim();
+                if (!rawHostId) {
+                    throw new Error(`边界事件「${nodeName}」缺少宿主活动，请先选择「附加到」`);
                 }
-                if (defaultEdge.sourceNodeId !== node.id) {
-                    throw new Error(`网关「${gatewayName}」的默认流必须是该网关的出线`);
+                const hostId = normalizeNodeReference(rawHostId, nodeIdMap);
+                const host = normalizedNodeById.get(hostId);
+                if (!host) {
+                    throw new Error(`边界事件「${nodeName}」的宿主活动不存在：${rawHostId}`);
                 }
-                form.default = defaultEdgeId;
+                if (!isActivityNodeType(host.type)) {
+                    throw new Error(`边界事件「${nodeName}」只能附加到任务、子流程等活动节点`);
+                }
+                const boundaryContainer = parentByChild.get(String(node.id)) ?? ROOT_CONTAINER;
+                const hostContainer = parentByChild.get(hostId) ?? ROOT_CONTAINER;
+                if (boundaryContainer !== hostContainer) {
+                    throw new Error(`边界事件「${nodeName}」必须与宿主活动位于同一流程或同一子流程内`);
+                }
+                form.attachedToRef = hostId;
             }
+
+            // 一个事件只能启用一个事件定义
+            const enabledEventDefinitions = schemas.filter(schema => {
+                if (!EVENT_DEFINITION_FIELDS.has(schema.field) || schema.component !== "boolean") return false;
+                const value = form[schema.field];
+                return value === true || value === "true";
+            });
+            if (enabledEventDefinitions.length > 1) {
+                throw new Error(`事件「${String(form.name || node.id)}」只能启用一个事件定义`);
+            }
+
+            // 网关默认流引用随导出边 ID 规范化并校验必须是当前网关的出线
+            if (schemas.some(schema => schema.field === "default" && schema.type === "inline")) {
+                const rawDefault = String(form.default ?? "").trim();
+                if (rawDefault) {
+                    const gatewayName = String(form.name || node.id);
+                    const defaultEdgeId =
+                        edgeIdMap.get(rawDefault) ??
+                        (normalizedEdges.some(edge => edge.id === rawDefault) ? rawDefault : "");
+                    const defaultEdge = normalizedEdges.find(edge => edge.id === defaultEdgeId);
+                    if (!defaultEdge) {
+                        throw new Error(`网关「${gatewayName}」的默认流不存在：${rawDefault}`);
+                    }
+                    if (defaultEdge.sourceNodeId !== node.id) {
+                        throw new Error(`网关「${gatewayName}」的默认流必须是该网关的出线`);
+                    }
+                    form.default = defaultEdgeId;
+                }
+            }
+
+            const hasNestedChildren = (childrenByParent.get(String(node.id))?.length ?? 0) > 0;
+            const nestedContent = hasNestedChildren ? buildContainerElements(String(node.id), level + 1) : "";
+            content.push(buildElement(tagName, form, schemas, level, undefined, nestedContent));
         }
 
-        lines.push(buildElement(tagName, form, schemas, 2));
-    }
+        for (const edge of edgesByContainer.get(containerId) ?? []) {
+            const tagName = getTagName(edge.type);
+            if (!tagName) continue;
 
-    // 连线
-    for (const edge of normalizedEdges) {
-        const tagName = getTagName(edge.type);
-        if (!tagName) continue;
+            const schemas = (edge.properties?.schemas ?? getSchemaByType(edge.type)) as Property[];
+            const form = getFormData(edge, schemas);
+            if (!normalizedNodeIds.has(edge.sourceNodeId) || !normalizedNodeIds.has(edge.targetNodeId)) {
+                throw new Error(`顺序流「${String(form.name || edge.id)}」引用了不存在的节点`);
+            }
+            const extraAttrs = [
+                `sourceRef="${escapeXml(edge.sourceNodeId)}"`,
+                `targetRef="${escapeXml(edge.targetNodeId)}"`
+            ].join(" ");
 
-        const schemas = (edge.properties?.schemas ?? getSchemaByType(edge.type)) as Property[];
-        const form = getFormData(edge, schemas);
-
-        if (!normalizedNodeIds.has(edge.sourceNodeId) || !normalizedNodeIds.has(edge.targetNodeId)) {
-            throw new Error(`顺序流「${String(form.name || edge.id)}」引用了不存在的节点`);
+            content.push(buildElement(tagName, form, schemas, level, extraAttrs));
         }
 
-        const extraAttrs = [
-            `sourceRef="${escapeXml(edge.sourceNodeId)}"`,
-            `targetRef="${escapeXml(edge.targetNodeId)}"`
-        ].join(" ");
+        return content.join("\n");
+    };
 
-        lines.push(buildElement(tagName, form, schemas, 2, extraAttrs));
-    }
+    const processContent = buildContainerElements(ROOT_CONTAINER, 2);
+    if (processContent) lines.push(processContent);
 
     // 关闭 process
     lines.push(`${indent(1)}</process>`);
@@ -588,6 +668,17 @@ function buildBpmnDi(
 }
 
 /**
+ * 获取节点 / 连线的显示名称，用于错误提示。
+ */
+function getNodeLabel(node: { id?: unknown; text?: unknown; properties?: unknown }): string {
+    const properties = node.properties as BpmnProperties | undefined;
+    const text = getTextValue(node.text as LogicFlow.TextConfig | string | undefined);
+    const formName = properties?.form?.name;
+    const label = text !== undefined && text !== null && String(text) !== "" ? text : formName;
+    return label !== undefined && label !== null && String(label) !== "" ? String(label) : String(node.id ?? "");
+}
+
+/**
  * 构建单个 BPMN 元素的 XML
  */
 function buildElement(
@@ -595,10 +686,12 @@ function buildElement(
     form: FormModel,
     schemas: Property[],
     level: number,
-    extraAttrs?: string
+    extraAttrs?: string,
+    nestedContent?: string
 ): string {
     const attrs = buildAttributes(form, schemas);
-    const children = buildChildren(form, schemas, level + 1);
+    const schemaChildren = buildChildren(form, schemas, level + 1);
+    const children = [schemaChildren, nestedContent].filter(Boolean).join("\n");
 
     const attrStr = [attrs, extraAttrs].filter(Boolean).join(" ");
     const hasChildren = children.length > 0;

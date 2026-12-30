@@ -46,7 +46,7 @@ ${body}
 }
 
 describe("P2 导出约束", () => {
-    it("禁止静默平铺子流程内部节点", () => {
+    it("子流程引用不存在的子节点时报错", () => {
         const lf = createMockLf([
             {
                 id: "node-sub",
@@ -58,7 +58,7 @@ describe("P2 导出约束", () => {
                 properties: {}
             }
         ]);
-        expect(() => toBpmnXml(lf)).toThrow(/暂不支持导出包含子节点的子流程/);
+        expect(() => toBpmnXml(lf)).toThrow(/引用了不存在的子节点/);
     });
 
     it("同一事件启用多个事件定义时报错", () => {

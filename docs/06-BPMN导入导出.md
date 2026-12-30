@@ -1,6 +1,6 @@
 # BPMN 导入导出
 
-> 对应源码：`src/features/import/parser.ts`、`src/features/import/types.ts`、`src/features/export/builder.ts`、`src/features/export/types.ts` 和 `src/features/activity/index.ts`。回归用例见 `tests/bpmn-export-import.test.ts`。
+> 对应源码：`src/features/import/parser.ts`、`src/features/import/types.ts`、`src/features/export/builder.ts`、`src/features/export/types.ts` 和 `src/features/activity/index.ts`。回归用例见 `tests/bpmn-export-import.test.ts` 与 `tests/subprocess.test.ts`。
 
 ## 公共 API
 
@@ -24,7 +24,9 @@ const result = Flowable.fromBpmnXml(xml, lf);
 - 同一事件启用多个事件定义。
 - 顺序流引用了不存在的节点。
 - 网关 `default` 指向不存在或不是当前网关出线的边。
-- 子流程容器内包含子节点（当前版本暂不支持嵌套子流程导出，禁止静默平铺）。
+- 非嵌入式子流程节点包含子节点、子流程引用不存在的子节点、同一节点属于多个子流程或子流程循环嵌套。
+- 顺序流两端位于不同容器（跨越子流程边界）。
+- 边界事件与其宿主活动不在同一流程或同一子流程内。
 
 `fromBpmnXml()` 在 `lf.render()` 抛错时返回 `success: false` 和错误消息，不修改原流程上下文。
 
@@ -50,13 +52,13 @@ interface ImportResult {
 2. 使用 `DOMParser` 解析 XML，检查 `parsererror`。
 3. 校验根元素为 BPMN 命名空间或无命名空间的 `definitions`；查找第一个 BPMN 命名空间的 `process` 元素，没有节点时返回失败。
 4. 读取 process 的 `id`、`name`、`isExecutable`（兼容 `false`/`0`、忽略大小写与空白）、`definitions.targetNamespace` 与 `<documentation>`，此时仅暂存，渲染成功后再提交流程上下文并发出 `process:change`。
-5. 跳过外来命名空间元素；先解析全部节点并建立原始 ID → 最终 ID 映射（缺失/重复 ID 会生成新 ID），再解析顺序流并按映射修正 `sourceRef`/`targetRef`。
+5. 跳过外来命名空间元素；递归解析 `process` 直接节点和 `subProcess` 内部流程元素，先解析全部节点并建立原始 ID → 最终 ID 映射（缺失/重复 ID 会生成新 ID），子流程的直接子节点 ID 写入节点 `properties.children`；再解析顺序流并按映射修正 `sourceRef`/`targetRef`。
 6. 重映射节点上的 `attachedToRef`、网关 `default`；对边界事件校验宿主（必填、存在、为活动节点）并输出 `console.warn` 告警，合法宿主回填 `attachedToRefLabel`。
 7. 过滤引用未导入节点的悬空连线（输出 `console.warn`）；读取 BPMN DI 的 `BPMNShape` 和 `BPMNEdge`。
-8. 有节点坐标时恢复位置，没有任何 DI shape 时执行基础网格布局；恢复连线 `pointsList` 并将首尾点对齐到 LogicFlow 实际锚点。
+8. 有节点坐标时恢复位置，子流程同时恢复 DI 尺寸；没有任何 DI shape 时执行基础网格布局，子流程内部节点按容器网格递归排版。恢复连线 `pointsList` 并将首尾点对齐到 LogicFlow 实际锚点。
 9. 调用 `lf.render({ nodes, edges })`（异常时返回失败结果），成功后提交流程上下文并返回结果。
 
-导入只遍历 process 的直接子元素；复杂嵌套子流程中的内部 BPMN 元素不会被递归转换为独立画布节点，使用前需确认业务 XML 结构。当前版本同样不支持导出含子节点的子流程。
+导入会递归进入 `<subProcess>` 读取内部节点与顺序流，并把直接子节点 ID 写入父节点的 `properties.children`，渲染后由 DynamicGroup 建立容器归属关系。嵌套子流程（多级 `subProcess`）同样支持递归导入导出；但单个 `<definitions>` 仍只读取第一个 `<process>`，且不支持 Pool、Lane、Message Flow 等非当前元素。
 
 ## XML 标签兼容映射
 
@@ -141,15 +143,15 @@ bounds.y = round(node.y - height / 2)
 
 1. 调用插件 `flush()`，同步属性面板的防抖编辑。
 2. 直接读取 `lf.graphModel.nodes` / `edges` 的最新 `model.getData()` 数据，并收集边模型 `pointsList`。
-3. 检查是否存在带子节点的子流程容器；存在时直接抛错，避免静默平铺。
+3. 根据节点 `children`（兼容 `properties.children`）建立子流程容器层级，校验子节点存在、单一归属、循环嵌套，并把子节点 ID 随节点 ID 规范化一起映射。
 4. 获取流程上下文并规范化流程 ID。
 5. 规范化节点和边 ID（保证唯一、符合 XML NCName），建立旧节点 ID → 导出 ID、旧边 ID → 导出 ID 的映射。
-6. 修正顺序流的 `sourceRef` / `targetRef` 引用。
+6. 修正顺序流的 `sourceRef` / `targetRef` 引用，校验端点存在且两端位于同一容器；跨子流程边界的顺序流直接抛错。
 7. 写出 BPMN、Flowable、BPMN DI、DI、DC 和 XSI 命名空间。
 8. 使用 `ProcessSchema` 写出 process 属性和文档。
-9. 按元素类型找到 XML 标签和 Schema，写出节点：边界事件同步并校验 `attachedToRef`；网关 `default` 映射到规范化边 ID 并校验出线关系；校验同一事件最多一个事件定义。
+9. 按容器递归写出元素：顶层节点和连线写在 `process` 下，子流程子节点与内部连线写在其父 `<subProcess>` 内；边界事件校验宿主与 `attachedToRef` 容器一致性；网关 `default` 映射到规范化边 ID 并校验出线关系；校验同一事件最多一个事件定义。
 10. 写出带 `sourceRef` / `targetRef` 的顺序流，并校验两端节点存在。
-11. 写出 `BPMNDiagram`、`BPMNPlane`、`BPMNShape`、`Bounds` 和 `BPMNEdge`。
+11. 写出 `BPMNDiagram`、`BPMNPlane`、`BPMNShape`、`Bounds` 和 `BPMNEdge`（包含嵌套子流程内部节点的 DI）。
 
 ## 属性导出规则
 
@@ -176,8 +178,10 @@ bounds.y = round(node.y - height / 2)
 ## DI 导出注意点与已知限制
 
 - 节点 Bounds 使用真实节点尺寸并转换为左上角坐标，与导入逻辑互逆；往返后节点中心不变。
+- 子流程导入时保留 DI 中的 `width` / `height` 并写入 `properties.width/height`；没有 DI 尺寸的子流程会按子节点数量和尺寸自动扩展容器。
 - 顺序流优先使用边模型 `pointsList` 导出多段 `di:waypoint`，其次使用 `startPoint/endPoint`，最后按源/目标节点左右中点兜底，不再固定输出右下角两点。
-- 插件当前不导出泳道、池边界；嵌套子流程（容器内含子节点）暂不支持导出，会在导出前抛出错误。
+- 嵌套子流程的语义节点和顺序流嵌套写在父 `<subProcess>` 内，BPMN DI 仍在 `BPMNPlane` 下以扁平 `BPMNShape` / `BPMNEdge` 引用各元素 ID。
+- 插件当前不导出泳道、池边界和 Message Flow；但嵌入式子流程（包括多级嵌套）内部的节点和顺序流已支持导入导出。
 
 ## 往返验证建议
 
@@ -191,4 +195,5 @@ bounds.y = round(node.y - height / 2)
 6. 检查脚本、条件、文档中的 XML 特殊字符与 `]]>`。
 7. 检查流程级 `category`/`documentation`、顺序流 `flowable:skipExpression`/文档、无名节点、网关 `default` 与边 ID 规范化。
 8. 检查旧 ID、重复/缺失 ID 映射、重复属性与命名空间过滤、缺失 DI、悬空边、实际节点尺寸和兼容映射场景。
+9. 检查嵌套子流程的容器成员、内部节点/连线导出位置、子流程 DI 尺寸恢复、自动布局、跨容器连线与循环嵌套报错。
 9. 执行 `pnpm test` 运行回归测试，最后交给 Flowable 后端执行真实部署校验。

@@ -83,36 +83,42 @@ export function fromBpmnXml(xmlString: string, lf: LogicFlow): ImportResult {
     const processCategory = rawNamespace === DEFAULT_TARGET_NAMESPACE ? "" : rawNamespace;
     const processDocumentation = findChildElement(processEl, "documentation")?.textContent ?? "";
 
-    // 5. 收集所有流程元素
+    // 5. 收集所有流程元素（递归进入子流程，同时记录容器成员关系）
     const nodes: ImportedNode[] = [];
     const edges: ImportedEdge[] = [];
     const usedIds = new Set<string>();
-    const nodeElements: Element[] = [];
     const flowElements: Element[] = [];
-
-    for (const el of processEl.children) {
-        // 使用 localName 去除命名空间前缀（e.g. bpmn:startEvent → startEvent）
-        const tagName = el.localName || el.tagName;
-        if (!hasNamespace(el, BPMN_NS) || !VALID_FLOW_ELEMENTS.has(tagName)) continue;
-        if (tagName === "sequenceFlow") {
-            flowElements.push(el);
-        } else {
-            nodeElements.push(el);
-        }
-    }
-
-    // 先解析节点并记录原始 ID → 最终 ID 映射，供连线与引用字段重映射
     const nodeIdMap = new Map<string, string>();
-    for (const el of nodeElements) {
-        const tagName = el.localName || el.tagName;
-        const originalId = el.getAttribute("id") ?? "";
-        const node = parseFlowNode(el, tagName, usedIds);
-        if (!node) continue;
-        nodes.push(node);
-        if (originalId && !nodeIdMap.has(originalId)) {
-            nodeIdMap.set(originalId, node.id);
+
+    const collectContainer = (container: Element): string[] => {
+        const directNodeIds: string[] = [];
+        for (const el of container.children) {
+            // 使用 localName 去除命名空间前缀（e.g. bpmn:startEvent → startEvent）
+            const tagName = el.localName || el.tagName;
+            if (!hasNamespace(el, BPMN_NS) || !VALID_FLOW_ELEMENTS.has(tagName)) continue;
+            if (tagName === "sequenceFlow") {
+                flowElements.push(el);
+                continue;
+            }
+
+            const originalId = el.getAttribute("id") ?? "";
+            const node = parseFlowNode(el, tagName, usedIds);
+            if (!node) continue;
+            nodes.push(node);
+            directNodeIds.push(node.id);
+            if (originalId && !nodeIdMap.has(originalId)) {
+                nodeIdMap.set(originalId, node.id);
+            }
+
+            if (tagName === "subProcess") {
+                const childIds = collectContainer(el);
+                (node.properties as BpmnProperties).children = childIds;
+            }
         }
-    }
+        return directNodeIds;
+    };
+
+    collectContainer(processEl);
 
     if (nodes.length === 0) {
         return { success: false, message: "流程中没有任何节点元素" };
@@ -613,6 +619,197 @@ function readBpmnDi(definitions: Element): BpmnDiPositions {
     return { shapes, edges };
 }
 
+interface ImportedHierarchy {
+    nodeById: Map<string, ImportedNode>;
+    parentByChild: Map<string, string>;
+    childrenByParent: Map<string, string[]>;
+}
+
+const SUB_PROCESS_LAYOUT = {
+    columns: 3,
+    marginX: 40,
+    marginTop: 70,
+    marginBottom: 40,
+    gapX: 40,
+    gapY: 40
+};
+
+const FLOW_EVENT_TYPES = new Set<string>([
+    NODE_TYPES.START_EVENT,
+    NODE_TYPES.END_EVENT,
+    NODE_TYPES.INTERMEDIATE_CATCH_EVENT,
+    NODE_TYPES.INTERMEDIATE_THROW_EVENT
+]);
+
+function getImportedChildIds(node: ImportedNode): string[] {
+    const raw = (node.properties as BpmnProperties | undefined)?.children;
+    if (!Array.isArray(raw)) return [];
+    return raw.map(item => String(item)).filter(Boolean);
+}
+
+function buildImportedHierarchy(nodes: ImportedNode[]): ImportedHierarchy {
+    const nodeById = new Map(nodes.map(node => [node.id, node]));
+    const parentByChild = new Map<string, string>();
+    const childrenByParent = new Map<string, string[]>();
+
+    for (const node of nodes) {
+        const rawChildren = getImportedChildIds(node);
+        if (rawChildren.length === 0) continue;
+        const childIds = Array.from(new Set(rawChildren)).filter(
+            childId => childId !== node.id && nodeById.has(childId)
+        );
+        if (childIds.length === 0) continue;
+        childrenByParent.set(node.id, childIds);
+        for (const childId of childIds) {
+            if (!parentByChild.has(childId)) parentByChild.set(childId, node.id);
+        }
+    }
+
+    return { nodeById, parentByChild, childrenByParent };
+}
+
+function getNodeLayoutSize(node: ImportedNode): { width: number; height: number } {
+    const properties = node.properties as BpmnProperties | undefined;
+    const declaredWidth = typeof properties?.width === "number" && properties.width > 0 ? properties.width : undefined;
+    const declaredHeight =
+        typeof properties?.height === "number" && properties.height > 0 ? properties.height : undefined;
+
+    if (node.type === NODE_TYPES.SUB_PROCESS) {
+        return { width: declaredWidth ?? 200, height: declaredHeight ?? 160 };
+    }
+    if (FLOW_EVENT_TYPES.has(node.type)) {
+        return { width: declaredWidth ?? 52, height: declaredHeight ?? 52 };
+    }
+    if (node.type === NODE_TYPES.BOUNDARY_EVENT) {
+        return { width: declaredWidth ?? 44, height: declaredHeight ?? 44 };
+    }
+    return { width: declaredWidth ?? 120, height: declaredHeight ?? 70 };
+}
+
+function setNodeLayoutSize(node: ImportedNode, width: number, height: number): void {
+    const properties = (node.properties ?? {}) as BpmnProperties;
+    properties.width = width;
+    properties.height = height;
+    node.properties = properties as LogicFlow.NodeConfig["properties"];
+    node.width = width;
+    node.height = height;
+}
+
+/**
+ * 按子节点数量计算子流程容器的最小外框尺寸，同时保留已有的更大尺寸。
+ */
+function measureSubProcess(
+    node: ImportedNode,
+    hierarchy: ImportedHierarchy,
+    measured: Map<string, { width: number; height: number }>,
+    preserveSize?: Set<string>
+): { width: number; height: number } {
+    const cached = measured.get(node.id);
+    if (cached) return cached;
+
+    const existing = getNodeLayoutSize(node);
+    let width = existing.width;
+    let height = existing.height;
+    const childIds = hierarchy.childrenByParent.get(node.id) ?? [];
+
+    if (childIds.length > 0) {
+        const childSizes = childIds
+            .map(childId => hierarchy.nodeById.get(childId))
+            .filter((child): child is ImportedNode => Boolean(child))
+            .map(child =>
+                child.type === NODE_TYPES.SUB_PROCESS
+                    ? measureSubProcess(child, hierarchy, measured, preserveSize)
+                    : getNodeLayoutSize(child)
+            );
+
+        if (childSizes.length > 0 && !preserveSize?.has(node.id)) {
+            const cols = Math.min(SUB_PROCESS_LAYOUT.columns, childIds.length);
+            let maxRowWidth = 0;
+            let gridHeight = 0;
+            for (let start = 0; start < childSizes.length; start += cols) {
+                const row = childSizes.slice(start, start + cols);
+                const rowWidth =
+                    row.reduce((sum, size) => sum + size.width, 0) +
+                    Math.max(0, row.length - 1) * SUB_PROCESS_LAYOUT.gapX;
+                maxRowWidth = Math.max(maxRowWidth, rowWidth);
+                gridHeight += Math.max(...row.map(size => size.height));
+            }
+            const rows = Math.ceil(childSizes.length / cols);
+            gridHeight += Math.max(0, rows - 1) * SUB_PROCESS_LAYOUT.gapY;
+            const neededWidth = maxRowWidth + SUB_PROCESS_LAYOUT.marginX * 2;
+            const neededHeight = gridHeight + SUB_PROCESS_LAYOUT.marginTop + SUB_PROCESS_LAYOUT.marginBottom;
+            width = Math.max(width, neededWidth);
+            height = Math.max(height, neededHeight);
+        }
+    }
+
+    if (!preserveSize?.has(node.id)) {
+        setNodeLayoutSize(node, width, height);
+    }
+    const result = { width, height };
+    measured.set(node.id, result);
+    return result;
+}
+
+/**
+ * 将子节点按行放入子流程容器内部。
+ *
+ * shouldPlace 返回 false 的节点保留外部（通常是 BPMN DI）计算出的坐标。
+ */
+function placeChildrenInSubProcess(
+    parent: ImportedNode,
+    hierarchy: ImportedHierarchy,
+    shouldPlace: (child: ImportedNode) => boolean = () => true
+): void {
+    const childIds = hierarchy.childrenByParent.get(parent.id) ?? [];
+    if (childIds.length === 0) return;
+
+    const children = childIds
+        .map(childId => hierarchy.nodeById.get(childId))
+        .filter((child): child is ImportedNode => Boolean(child));
+    if (children.length === 0) return;
+
+    const parentSize = getNodeLayoutSize(parent);
+    const cols = Math.min(SUB_PROCESS_LAYOUT.columns, children.length);
+    const rows: ImportedNode[][] = [];
+    for (let index = 0; index < children.length; index += cols) {
+        rows.push(children.slice(index, index + cols));
+    }
+
+    const rowHeights = rows.map(row => Math.max(...row.map(child => getNodeLayoutSize(child).height)));
+    const gridHeight =
+        rowHeights.reduce((sum, height) => sum + height, 0) + Math.max(0, rows.length - 1) * SUB_PROCESS_LAYOUT.gapY;
+
+    const parentX = parent.x ?? 0;
+    const parentY = parent.y ?? 0;
+    const bodyTop = parentY - parentSize.height / 2 + SUB_PROCESS_LAYOUT.marginTop;
+    const bodyHeight = Math.max(1, parentSize.height - SUB_PROCESS_LAYOUT.marginTop - SUB_PROCESS_LAYOUT.marginBottom);
+    let rowCenterY = bodyTop + bodyHeight / 2 - gridHeight / 2 + rowHeights[0] / 2;
+
+    rows.forEach((row, rowIndex) => {
+        const rowSizes = row.map(getNodeLayoutSize);
+        const rowWidth =
+            rowSizes.reduce((sum, size) => sum + size.width, 0) + Math.max(0, row.length - 1) * SUB_PROCESS_LAYOUT.gapX;
+        let cursorX = parentX - rowWidth / 2;
+
+        row.forEach((child, index) => {
+            const size = rowSizes[index];
+            if (shouldPlace(child)) {
+                child.x = cursorX + size.width / 2;
+                child.y = rowCenterY;
+            }
+            cursorX += size.width + SUB_PROCESS_LAYOUT.gapX;
+            if (child.type === NODE_TYPES.SUB_PROCESS) {
+                placeChildrenInSubProcess(child, hierarchy, shouldPlace);
+            }
+        });
+
+        if (rowIndex < rows.length - 1) {
+            rowCenterY += rowHeights[rowIndex] / 2 + SUB_PROCESS_LAYOUT.gapY + rowHeights[rowIndex + 1] / 2;
+        }
+    });
+}
+
 /**
  * 将 DI 位置应用到节点上
  */
@@ -620,21 +817,55 @@ function applyPositions(
     nodes: ImportedNode[],
     di: { shapes: Map<string, { x: number; y: number; width: number; height: number }> }
 ): void {
+    const hierarchy = buildImportedHierarchy(nodes);
+    const positioned = new Set<string>();
+
     for (const node of nodes) {
         const pos = di.shapes.get(node.id);
-        if (pos) {
-            // BPMN Bounds 使用左上角坐标，LogicFlow 节点使用中心点坐标。
-            node.x = pos.x + pos.width / 2;
-            node.y = pos.y + pos.height / 2;
+        if (!pos) continue;
+        // BPMN Bounds 使用左上角坐标，LogicFlow 节点使用中心点坐标。
+        node.x = pos.x + pos.width / 2;
+        node.y = pos.y + pos.height / 2;
+        positioned.add(node.id);
+        if (node.type === NODE_TYPES.SUB_PROCESS) {
+            setNodeLayoutSize(node, pos.width, pos.height);
         }
     }
-    // 没有 DI 位置的节点使用简单偏移
+
+    // 确保子流程容器足够容纳子节点（已有 DI 尺寸的容器保持原尺寸）
+    const measured = new Map<string, { width: number; height: number }>();
+    for (const node of nodes) {
+        if (node.type === NODE_TYPES.SUB_PROCESS) {
+            measureSubProcess(node, hierarchy, measured, positioned);
+        }
+    }
+
+    // 没有 DI 位置的顶层节点使用简单偏移
     let offsetY = 100;
     for (const node of nodes) {
-        if (node.x == null) {
+        if (hierarchy.parentByChild.has(node.id)) continue;
+        if (node.x == null || node.y == null) {
             node.x = 300;
             node.y = offsetY;
             offsetY += 120;
+        }
+    }
+
+    // 没有 DI 位置的子节点在所属子流程容器内部排版
+    const visit = (parentId: string): void => {
+        const parent = hierarchy.nodeById.get(parentId);
+        if (!parent) return;
+        placeChildrenInSubProcess(parent, hierarchy, child => !positioned.has(child.id));
+        for (const childId of hierarchy.childrenByParent.get(parentId) ?? []) {
+            if (hierarchy.nodeById.get(childId)?.type === NODE_TYPES.SUB_PROCESS) {
+                visit(childId);
+            }
+        }
+    };
+
+    for (const node of nodes) {
+        if (node.type === NODE_TYPES.SUB_PROCESS && !hierarchy.parentByChild.has(node.id)) {
+            visit(node.id);
         }
     }
 }
@@ -701,7 +932,7 @@ function alignImportedEdgeEndpoints(lf: LogicFlow, importedEdges: ImportedEdge[]
 }
 
 /**
- * 自动布局：简单网格排列
+ * 自动布局：顶层简单网格排列，子流程内部按容器网格递归排版
  */
 function autoLayout(nodes: ImportedNode[]): void {
     const COLUMNS = 4;
@@ -709,10 +940,21 @@ function autoLayout(nodes: ImportedNode[]): void {
     const ROW_SPACING = 120;
     const START_Y = 100;
 
+    const hierarchy = buildImportedHierarchy(nodes);
+    const measured = new Map<string, { width: number; height: number }>();
+    for (const node of nodes) {
+        if (node.type === NODE_TYPES.SUB_PROCESS) {
+            measureSubProcess(node, hierarchy, measured);
+        }
+    }
+
+    // 仅对顶层节点进行排列，子节点由容器内部布局处理
+    const topLevelNodes = nodes.filter(node => !hierarchy.parentByChild.has(node.id));
+
     // 开始事件放最上面
-    const startNodes = nodes.filter(n => n.type === "bpmn:startEvent");
-    const endNodes = nodes.filter(n => n.type === "bpmn:endEvent");
-    const otherNodes = nodes.filter(n => n.type !== "bpmn:startEvent" && n.type !== "bpmn:endEvent");
+    const startNodes = topLevelNodes.filter(n => n.type === "bpmn:startEvent");
+    const endNodes = topLevelNodes.filter(n => n.type === "bpmn:endEvent");
+    const otherNodes = topLevelNodes.filter(n => n.type !== "bpmn:startEvent" && n.type !== "bpmn:endEvent");
 
     let currentY = START_Y;
 
@@ -747,5 +989,12 @@ function autoLayout(nodes: ImportedNode[]): void {
             node.x = startX + i * COL_SPACING;
             node.y = currentY;
         });
+    }
+
+    // 子流程容器内部排版
+    for (const node of topLevelNodes) {
+        if (node.type === NODE_TYPES.SUB_PROCESS) {
+            placeChildrenInSubProcess(node, hierarchy);
+        }
     }
 }

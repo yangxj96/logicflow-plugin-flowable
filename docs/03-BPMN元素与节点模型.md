@@ -40,7 +40,13 @@
 
 `SubProcessModel` 继承 `DynamicGroupNodeModel`，默认宽 200、高 160，可缩放并允许容纳子节点；构造时会同步 `width/height`、`expandWidth/expandHeight` 与 `properties.width/height`，折叠/展开后尺寸保持一致。插件初始化 `DynamicGroup` 扩展时将 `cascadeDeleteChildren` 设为 `false`，并由子流程模型恢复缩放手柄和锚点样式。
 
-> 当前版本暂不支持嵌套子流程导出：如果子流程容器内存在子节点，`toBpmnXml()` 会抛出错误而不是把内部节点静默平铺到 `<process>`。
+子流程容器支持以下使用方式：
+
+- 将任务、事件、网关等节点拖入容器内部后自动成为其子节点；拖动容器时子节点一起移动，缩小时不会小于子节点占用范围。
+- 折叠容器时隐藏内部节点和内部连线，并自动生成折叠态虚拟边；展开后恢复。
+- 删除容器时保留子节点并解除归属（由 `cascadeDeleteChildren = false` 保证）。
+- 支持嵌套子流程（子流程内再放入子流程），导入导出按容器层级递归处理；同一节点只能属于一个容器，且不允许循环嵌套。
+- 子流程内部节点的顺序流必须连接同一容器内的节点，边界事件必须与宿主活动位于同一流程或同一子流程内，导出时会校验并报错。
 
 `SubProcessView` 在折叠状态隐藏缩放控件。`expandedSubProcess` 不是独立模型，导入时映射为 `bpmn:subProcess`。
 

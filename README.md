@@ -394,7 +394,7 @@ import type {
 
 ### 子流程和连线
 
-- 嵌入式子流程：`bpmn:subProcess`
+- 嵌入式子流程：`bpmn:subProcess`（支持容器折叠/缩放与嵌套节点，嵌套节点和内部顺序流可导入导出）
 - 调用活动：`bpmn:callActivity`
 - 序列流：`bpmn:sequenceFlow`
 
