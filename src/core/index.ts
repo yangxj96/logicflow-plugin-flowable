@@ -109,9 +109,10 @@ export default class FlowablePlugin {
                 LogicFlow: LogicFlowCore,
                 options: {}
             });
-            // 禁用级联删除，避免删除节点时的无限递归
+            // DynamicGroup 构造函数已执行 init()，不能重复调用：
+            // 否则 lf.deleteNode 会被二次包装并因 originDeleteNode 覆盖而递归溢出。
+            // 禁用级联删除，成员在删除分组时保留并解除归属
             this.dynamicGroupInstance.cascadeDeleteChildren = false;
-            this.dynamicGroupInstance.init();
         } catch {
             // DynamicGroup 可能未安装
         }
