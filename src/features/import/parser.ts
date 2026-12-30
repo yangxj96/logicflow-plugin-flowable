@@ -4,9 +4,12 @@ import { XML_TAG_TO_TYPE, VALID_FLOW_ELEMENTS, type ImportResult } from "./types
 import { getProcessContext } from "../context/process";
 import { BpmnIdGenerator } from "../../helper/id-generator";
 import { type BpmnProperties, type FormModel } from "../../core/domain-types";
+import { NODE_TYPES } from "../../core/constants";
+import { getNodeDisplayName } from "../activity";
 
 interface ImportedNode extends Omit<LogicFlow.NodeConfig<BpmnProperties>, "x" | "y"> {
     id: string;
+    type: string;
     x?: number;
     y?: number;
     width?: number;
@@ -97,6 +100,19 @@ export function fromBpmnXml(xmlString: string, lf: LogicFlow): ImportResult {
 
     if (nodes.length === 0) {
         return { success: false, message: "流程中没有任何节点元素" };
+    }
+
+    // 边界事件回填宿主显示名称，属性面板可直接显示节点名称而不是原始 id
+    for (const node of nodes) {
+        if (node.type !== NODE_TYPES.BOUNDARY_EVENT) continue;
+        const form = (node.properties as BpmnProperties | undefined)?.form;
+        if (!form) continue;
+        const attachedToRef = form.attachedToRef;
+        if (typeof attachedToRef !== "string" || !attachedToRef) continue;
+        const host = nodes.find(item => item.id === attachedToRef);
+        if (host) {
+            form.attachedToRefLabel = getNodeDisplayName(host);
+        }
     }
 
     // 6. 读取 BPMN DI 位置信息，有则使用，无则自动布局

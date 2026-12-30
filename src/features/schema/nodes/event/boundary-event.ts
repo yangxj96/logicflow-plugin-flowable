@@ -10,8 +10,13 @@ export const BoundaryEventSchema: Property[] = [
         field: "attachedToRef",
         label: "附加到",
         type: "inline",
-        component: "string",
-        default: ""
+        component: "picker",
+        pickerType: "activity",
+        default: "",
+        rules: {
+            required: true,
+            message: "请选择边界事件附着的宿主活动"
+        }
     },
     {
         field: "cancelActivity",

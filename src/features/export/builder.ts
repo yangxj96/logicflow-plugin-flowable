@@ -6,6 +6,8 @@ import { getSchemaByType } from "../schema";
 import { type Property } from "../schema/types";
 import { BPMN_ELEMENT_TAGS } from "./types";
 import { type BpmnProperties, type FormModel, getTextValue } from "../../core/domain-types";
+import { NODE_TYPES } from "../../core/constants";
+import { isActivityNodeType } from "../activity";
 
 /** BPMN 2.0 / Flowable 命名空间 */
 const BPMN_NS = "http://www.omg.org/spec/BPMN/20100524/MODEL";
@@ -314,6 +316,24 @@ export function toBpmnXml(lf: LogicFlow): string {
 
         const schemas = (node.properties?.schemas ?? getSchemaByType(node.type)) as Property[];
         const form = getFormData(node, schemas);
+
+        // 边界事件必须指向当前流程中的宿主活动，同时同步导出后的节点 id
+        if (node.type === NODE_TYPES.BOUNDARY_EVENT) {
+            const nodeName = String(form.name || node.id);
+            const rawHostId = String(form.attachedToRef ?? "").trim();
+            if (!rawHostId) {
+                throw new Error(`边界事件「${nodeName}」缺少宿主活动，请先选择「附加到」`);
+            }
+            const hostId = normalizeNodeReference(rawHostId, nodeIdMap);
+            const host = normalizedNodes.find(item => item.id === hostId);
+            if (!host) {
+                throw new Error(`边界事件「${nodeName}」的宿主活动不存在：${rawHostId}`);
+            }
+            if (!isActivityNodeType(host.type)) {
+                throw new Error(`边界事件「${nodeName}」只能附加到任务、子流程等活动节点`);
+            }
+            form.attachedToRef = hostId;
+        }
 
         lines.push(buildElement(tagName, form, schemas, 2));
     }

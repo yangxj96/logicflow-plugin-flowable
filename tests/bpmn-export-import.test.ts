@@ -73,12 +73,17 @@ describe("BPMN DI 坐标", () => {
                 y: 200,
                 properties: { width: 52, height: 52 } as LogicFlow.NodeData["properties"]
             }),
+            createNode({ id: "node-host", type: "bpmn:userTask" }),
             createNode({
                 id: "node-2",
                 type: "bpmn:boundaryEvent",
                 x: 400,
                 y: 300,
-                properties: { width: 44, height: 44 } as LogicFlow.NodeData["properties"]
+                properties: {
+                    width: 44,
+                    height: 44,
+                    form: { attachedToRef: "node-host" }
+                } as LogicFlow.NodeData["properties"]
             })
         ]);
         const xml = toBpmnXml(lf);
@@ -127,20 +132,21 @@ describe("流程 isExecutable", () => {
 describe("默认值为 true 的布尔属性", () => {
     it("cancelActivity=false 不会丢失", () => {
         const lf = createMockLf([
-            createNode({ id: "node-1", type: "bpmn:startEvent" }),
+            createNode({ id: "node-host", type: "bpmn:userTask" }),
             createNode({
                 id: "node-2",
                 type: "bpmn:boundaryEvent",
                 x: 200,
                 y: 150,
                 properties: {
-                    form: { cancelActivity: "false", attachedToRef: "node-1" }
+                    form: { cancelActivity: "false", attachedToRef: "node-host" }
                 } as LogicFlow.NodeData["properties"]
             })
         ]);
 
         const xml = toBpmnXml(lf);
         expect(xml).toContain('cancelActivity="false"');
+        expect(xml).toContain('attachedToRef="node-host"');
     });
 });
 
@@ -185,17 +191,27 @@ describe("children 布尔字段", () => {
     });
 
     it("边界事件默认不输出任何事件定义", () => {
-        const lf = createMockLf([createNode({ id: "node-1", type: "bpmn:boundaryEvent" })]);
+        const lf = createMockLf([
+            createNode({ id: "node-host", type: "bpmn:userTask" }),
+            createNode({
+                id: "node-1",
+                type: "bpmn:boundaryEvent",
+                properties: { form: { attachedToRef: "node-host" } } as LogicFlow.NodeData["properties"]
+            })
+        ]);
         const xml = toBpmnXml(lf);
         expect(xml).not.toContain("EventDefinition");
     });
 
     it("边界事件按开关输出指定的事件定义", () => {
         const lf = createMockLf([
+            createNode({ id: "node-host", type: "bpmn:userTask" }),
             createNode({
                 id: "node-1",
                 type: "bpmn:boundaryEvent",
-                properties: { form: { timerEventDefinition: "true" } } as LogicFlow.NodeData["properties"]
+                properties: {
+                    form: { attachedToRef: "node-host", timerEventDefinition: "true" }
+                } as LogicFlow.NodeData["properties"]
             })
         ]);
         const xml = toBpmnXml(lf);
@@ -209,7 +225,8 @@ describe("children 布尔字段", () => {
         const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL">
     <process id="process-1" name="demo" isExecutable="true">
-        <boundaryEvent id="node-1" name="timeout" cancelActivity="false">
+        <userTask id="node-host" name="审批" />
+        <boundaryEvent id="node-1" name="timeout" cancelActivity="false" attachedToRef="node-host">
             <timerEventDefinition />
         </boundaryEvent>
     </process>
@@ -219,7 +236,10 @@ describe("children 布尔字段", () => {
         const result = fromBpmnXml(xml, lf);
         expect(result.success).toBe(true);
 
-        const form = result.nodes?.[0]?.properties?.form as Record<string, string> | undefined;
+        const boundary = result.nodes?.find(item => item.id === "node-1");
+        const form = boundary?.properties?.form as Record<string, string> | undefined;
+        expect(form?.attachedToRef).toBe("node-host");
+        expect(form?.attachedToRefLabel).toBe("审批");
         expect(form?.timerEventDefinition).toBe("true");
         expect(form?.messageEventDefinition).toBe("false");
         expect(form?.signalEventDefinition).toBe("false");
@@ -231,6 +251,7 @@ describe("children 布尔字段", () => {
         expect(exported).toContain("<timerEventDefinition />");
         expect(exported).not.toContain("messageEventDefinition");
         expect(exported).toContain('cancelActivity="false"');
+        expect(exported).toContain('attachedToRef="node-host"');
     });
 
     it('非布尔 children 字段内容为 "false" 时照常输出', () => {
@@ -243,5 +264,52 @@ describe("children 布尔字段", () => {
         ]);
         const xml = toBpmnXml(lf);
         expect(xml).toContain("<documentation>false</documentation>");
+    });
+});
+
+describe("边界事件宿主 attachedToRef", () => {
+    it("缺少 attachedToRef 时导出报错", () => {
+        const lf = createMockLf([
+            createNode({ id: "node-host", type: "bpmn:userTask" }),
+            createNode({ id: "node-1", type: "bpmn:boundaryEvent", text: "超时" })
+        ]);
+        expect(() => toBpmnXml(lf)).toThrow(/缺少宿主活动/);
+    });
+
+    it("宿主不存在时导出报错", () => {
+        const lf = createMockLf([
+            createNode({
+                id: "node-1",
+                type: "bpmn:boundaryEvent",
+                properties: { form: { attachedToRef: "missing-host" } } as LogicFlow.NodeData["properties"]
+            })
+        ]);
+        expect(() => toBpmnXml(lf)).toThrow(/宿主活动不存在/);
+    });
+
+    it("宿主不是活动节点时导出报错", () => {
+        const lf = createMockLf([
+            createNode({ id: "node-start", type: "bpmn:startEvent" }),
+            createNode({
+                id: "node-1",
+                type: "bpmn:boundaryEvent",
+                properties: { form: { attachedToRef: "node-start" } } as LogicFlow.NodeData["properties"]
+            })
+        ]);
+        expect(() => toBpmnXml(lf)).toThrow(/只能附加到/);
+    });
+
+    it("导出时 attachedToRef 随节点 id 规范化一起映射", () => {
+        const lf = createMockLf([
+            createNode({ id: "9-host", type: "bpmn:userTask" }),
+            createNode({
+                id: "node-1",
+                type: "bpmn:boundaryEvent",
+                properties: { form: { attachedToRef: "9-host" } } as LogicFlow.NodeData["properties"]
+            })
+        ]);
+        const xml = toBpmnXml(lf);
+        expect(xml).toContain('id="node-9-host"');
+        expect(xml).toContain('attachedToRef="node-9-host"');
     });
 });

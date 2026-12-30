@@ -48,9 +48,16 @@ onMounted(() => {
         text: "导出",
         iconClass: "lf-control-export",
         onClick: () => {
-            const xml = Flowable.toBpmnXml(lf);
-            console.log(xml);
-            ElMessage.success("已导出到控制台");
+            try {
+                const xml = Flowable.toBpmnXml(lf);
+                console.log(xml);
+                ElMessage.success("已导出到控制台");
+            } catch (err: any) {
+                ElMessageBox.alert(err?.message || "导出失败", "导出错误", {
+                    confirmButtonText: "确定",
+                    type: "error"
+                });
+            }
         }
     });
 

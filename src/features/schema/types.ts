@@ -6,7 +6,17 @@ export type PropertyComponent = "string" | "textarea" | "number" | "boolean" | "
 /**
  * 选择器业务类型
  */
-export type PickerType = "form" | "user" | "group" | "javaClass" | "process";
+export type PickerType = "form" | "user" | "group" | "javaClass" | "process" | "activity";
+
+/**
+ * 选择器候选项
+ */
+export interface PickerOption {
+    /** 候选项值 */
+    value: string;
+    /** 候选项显示名称 */
+    label: string;
+}
 
 /**
  * 选择器请求事件载荷
@@ -24,6 +34,8 @@ export interface PickerRequestPayload {
     nodeId?: string;
     /** 节点类型 */
     nodeType?: string;
+    /** 插件计算的候选项（仅自带候选数据的类型，如 activity） */
+    options?: PickerOption[];
     /** 请求序号，同一目标只接受最新一次请求 */
     requestId: number;
     /** 回填回调（value 存入 BPMN，label 用于面板显示） */

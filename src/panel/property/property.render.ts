@@ -19,6 +19,7 @@ import { type PropertyPanelState } from "./types";
 import { type BpmnProperties, type FormModel } from "../../core/domain-types";
 import { createFormSync, type FormSyncController } from "./form-sync";
 import { getPropertyTargetKey } from "./picker-request";
+import { getActivityHostOptions } from "../../features/activity";
 
 export function usePropertyRender(state: PropertyPanelState) {
     const syncForm = createFormSync({
@@ -240,7 +241,39 @@ function renderControl(
             });
 
         case "picker": {
-            const enabled = schema.pickerType && state.pickers.includes(schema.pickerType);
+            const pickerType = schema.pickerType;
+            const enabled = Boolean(pickerType && state.pickers.includes(pickerType));
+            const labelField = `${field}Label`;
+
+            // activity 默认使用插件内置的画布活动选择器；
+            // 若使用方在 pickers 中显式声明 activity，则改由 property:picker 交给宿主接管。
+            if (pickerType === "activity" && !enabled) {
+                const options = getActivityHostOptions(
+                    state.lf.graphModel.nodes.map(node => node.getData()),
+                    state.currentNode.value?.id
+                );
+                const currentValue = String(model[field] ?? "");
+                return h(
+                    ElSelect,
+                    {
+                        modelValue: currentValue || undefined,
+                        placeholder: `请选择${schema.label}`,
+                        clearable: true,
+                        filterable: true,
+                        style: { width: "100%" },
+                        "onUpdate:modelValue": (val: string | undefined) => {
+                            const value = val ?? "";
+                            const option = options.find(item => item.value === value);
+                            model[labelField] = option?.label ?? value;
+                            onUpdate(value);
+                        }
+                    },
+                    () =>
+                        options.map(option =>
+                            h(ElOption, { key: option.value, label: option.label, value: option.value })
+                        )
+                );
+            }
 
             if (!enabled) {
                 return h(ElInput, {
@@ -251,7 +284,6 @@ function renderControl(
                 });
             }
 
-            const labelField = `${field}Label`;
             const multiple = schema.pickerMultiple ?? false;
 
             function onPick() {
@@ -267,6 +299,13 @@ function renderControl(
                     multiple,
                     nodeId,
                     nodeType: state.currentNode.value?.type,
+                    options:
+                        schema.pickerType === "activity"
+                            ? getActivityHostOptions(
+                                  state.lf.graphModel.nodes.map(node => node.getData()),
+                                  nodeId
+                              )
+                            : undefined,
                     requestId: request.requestId,
                     resolve: (value: string, label?: string) => {
                         if (!request.isActive()) return;

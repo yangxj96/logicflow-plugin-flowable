@@ -163,15 +163,18 @@ interface FlowablePluginOptions {
 
 `pickers` 用于声明宿主项目已经实现的选择器类型：
 
-| 类型        | 用途                    |
-| ----------- | ----------------------- |
-| `form`      | Flowable 原生 `formKey` |
-| `user`      | 用户、指定人、候选人    |
-| `group`     | 用户组、候选组          |
-| `javaClass` | 服务任务的 Java 实现类  |
-| `process`   | 调用活动引用的流程      |
+| 类型        | 用途                             |
+| ----------- | -------------------------------- |
+| `form`      | Flowable 原生 `formKey`          |
+| `user`      | 用户、指定人、候选人             |
+| `group`     | 用户组、候选组                   |
+| `javaClass` | 服务任务的 Java 实现类           |
+| `process`   | 调用活动引用的流程               |
+| `activity`  | 边界事件「附加到」的宿主活动节点 |
 
-插件只负责发出选择请求，不负责请求业务接口或实现业务弹窗。未加入 `pickers` 的选择器会自动降级为普通文本输入框。
+插件只负责发出选择请求，不负责请求业务接口或实现业务弹窗。除 `activity` 外，未加入 `pickers` 的选择器会自动降级为普通文本输入框。
+
+`activity` 是边界事件宿主的内置选择器：未加入 `pickers` 时，插件直接从当前画布的活动节点（任务、子流程、调用活动）生成下拉选择，开箱即用；如果使用方将 `activity` 加入 `pickers`，则改为触发 `property:picker` 事件由宿主接管，事件载荷中的 `options` 会附带插件计算的候选活动列表。
 
 ## 接入自定义 Picker
 
@@ -187,6 +190,8 @@ interface PickerRequestPayload {
     multiple: boolean;
     nodeId?: string;
     nodeType?: string;
+    /** 插件计算的候选项（activity 等自带候选数据的类型） */
+    options?: PickerOption[];
     /** 请求序号，同一目标只接受最新一次请求 */
     requestId: number;
     resolve: (value: string, label?: string) => void;
@@ -240,8 +245,11 @@ lf.on("property:picker", (payload: PickerRequestPayload) => {
 | `group`     | 用户任务的候选组             |
 | `javaClass` | 服务任务的实现类             |
 | `process`   | 调用活动的调用元素           |
+| `activity`  | 边界事件的「附加到」宿主活动 |
 
-如果不需要自定义 Picker，也可以不配置 `pickers`，直接在属性面板中输入原始值。
+如果不需要自定义 Picker，也可以不配置 `pickers`，直接在属性面板中输入原始值；`activity` 选择器除外，它默认使用插件内置的活动节点选择器。
+
+导出时边界事件的 `attachedToRef` 会同步节点 id 规范化结果；缺少宿主、宿主不存在或宿主不是活动节点时，`toBpmnXml` 会抛出错误而不是输出非法 BPMN。
 
 ## DND 组件面板
 
@@ -347,6 +355,7 @@ interface ImportResult {
 import type {
     FlowablePluginOptions,
     ImportResult,
+    PickerOption,
     PickerRequestPayload,
     PickerType
 } from "@yangxj96/logicflow-plugin-flowable";
