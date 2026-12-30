@@ -20,6 +20,7 @@ import { type BpmnProperties, type FormModel } from "../../core/domain-types";
 import { createFormSync, type FormSyncController } from "./form-sync";
 import { getPropertyTargetKey } from "./picker-request";
 import { getActivityHostOptions } from "../../features/activity";
+import { buildFormItemRules } from "./property.rules";
 
 export function usePropertyRender(state: PropertyPanelState) {
     const syncForm = createFormSync({
@@ -99,7 +100,6 @@ export function usePropertyRender(state: PropertyPanelState) {
                         ElForm,
                         {
                             key: state.formKey.value,
-                            ref: state.formRef,
                             model: currentModel.value,
                             labelPosition: "top",
                             size: "small"
@@ -133,15 +133,7 @@ function renderFormItem(
             key: field,
             label: schema.label,
             prop: field,
-            rules: schema.rules
-                ? [
-                      {
-                          required: schema.rules.required,
-                          message: schema.rules.message ?? `${schema.label}不能为空`,
-                          trigger: ["blur", "change"]
-                      }
-                  ]
-                : undefined
+            rules: buildFormItemRules(schema)
         },
         () => renderControl(schema, model, state, syncForm)
     );

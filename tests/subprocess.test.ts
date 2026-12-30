@@ -31,8 +31,8 @@ function createMockLf(nodes: any[] = [], edges: any[] = []): LogicFlow {
 
 function loadImportResult(lf: LogicFlow, result: ImportResult): void {
     const mock = lf as unknown as MockLf;
-    mock.graphModel.nodes = (result.nodes ?? []).map(data => ({ getData: () => data }));
-    mock.graphModel.edges = (result.edges ?? []).map(data => ({ getData: () => data }));
+    mock.graphModel.nodes = (result.nodes ?? []).map(data => ({ getData: () => data as LogicFlow.NodeData }));
+    mock.graphModel.edges = (result.edges ?? []).map(data => ({ getData: () => data as LogicFlow.EdgeData }));
 }
 
 function node(id: string, type: string, overrides: Record<string, unknown> = {}) {

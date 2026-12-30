@@ -33,13 +33,13 @@ npm install @yangxj96/logicflow-plugin-flowable
 
 请确保宿主项目已经安装以下依赖：
 
-| 包                     | 版本               |
-| ---------------------- | ------------------ |
-| `@logicflow/core`      | `^2.1.11`          |
-| `@logicflow/extension` | `^2.1.11`          |
-| `element-plus`         | `^2.13.5`          |
-| `vue`                  | `^3.5.30`          |
-| `preact`               | `^10.17.1`（可选） |
+| 包                     | 版本                |
+| ---------------------- | ------------------- |
+| `@logicflow/core`      | `^2.2.4`            |
+| `@logicflow/extension` | `^2.3.0`            |
+| `element-plus`         | `>=2.13.2 <3`       |
+| `vue`                  | `>=3.5.28 <4`       |
+| `preact`               | `^10.17.1`（可选）  |
 
 ## 快速开始
 
@@ -412,6 +412,9 @@ pnpm run build
 
 # 运行单元测试
 pnpm run test
+
+# 类型检查（src 与 tests）
+pnpm run type-check
 
 # 格式检查
 pnpm run format:check

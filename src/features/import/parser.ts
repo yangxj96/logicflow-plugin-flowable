@@ -1,5 +1,6 @@
 import type LogicFlow from "@logicflow/core";
 import { getSchemaByType } from "../schema";
+import { createDefaultForm } from "../schema/form";
 import { type Property } from "../schema/types";
 import { XML_TAG_TO_TYPE, VALID_FLOW_ELEMENTS, type ImportResult } from "./types";
 import { getProcessContext } from "../context/process";
@@ -429,10 +430,7 @@ function parseFlowNode(el: Element, tagName: string, usedIds: Set<string>): Impo
 
     // 构建 form 数据
     const schemas = getSchemaByType(type);
-    const form: FormModel = {};
-    for (const schema of schemas) {
-        form[schema.field] = schema.default;
-    }
+    const form = createDefaultForm(schemas);
     applySchemaFieldsFromXml(el, schemas, form);
 
     // id / name 特殊处理
@@ -530,10 +528,7 @@ function parseSequenceFlow(el: Element, usedIds: Set<string>, nodeIdMap: Map<str
 
     const name = el.getAttribute("name") || "";
     const schemas = getSchemaByType("bpmn:sequenceFlow");
-    const form: FormModel = {};
-    for (const schema of schemas) {
-        form[schema.field] = schema.default;
-    }
+    const form = createDefaultForm(schemas);
     applySchemaFieldsFromXml(el, schemas, form);
     form.id = id;
     form.name = name;
@@ -784,7 +779,7 @@ function placeChildrenInSubProcess(
     const parentY = parent.y ?? 0;
     const bodyTop = parentY - parentSize.height / 2 + SUB_PROCESS_LAYOUT.marginTop;
     const bodyHeight = Math.max(1, parentSize.height - SUB_PROCESS_LAYOUT.marginTop - SUB_PROCESS_LAYOUT.marginBottom);
-    let rowCenterY = bodyTop + bodyHeight / 2 - gridHeight / 2 + rowHeights[0] / 2;
+    let rowCenterY = bodyTop + bodyHeight / 2 - gridHeight / 2 + (rowHeights[0] ?? 0) / 2;
 
     rows.forEach((row, rowIndex) => {
         const rowSizes = row.map(getNodeLayoutSize);
@@ -794,6 +789,7 @@ function placeChildrenInSubProcess(
 
         row.forEach((child, index) => {
             const size = rowSizes[index];
+            if (!size) return;
             if (shouldPlace(child)) {
                 child.x = cursorX + size.width / 2;
                 child.y = rowCenterY;
@@ -805,7 +801,9 @@ function placeChildrenInSubProcess(
         });
 
         if (rowIndex < rows.length - 1) {
-            rowCenterY += rowHeights[rowIndex] / 2 + SUB_PROCESS_LAYOUT.gapY + rowHeights[rowIndex + 1] / 2;
+            const currentRowHeight = rowHeights[rowIndex] ?? 0;
+            const nextRowHeight = rowHeights[rowIndex + 1] ?? 0;
+            rowCenterY += currentRowHeight / 2 + SUB_PROCESS_LAYOUT.gapY + nextRowHeight / 2;
         }
     });
 }

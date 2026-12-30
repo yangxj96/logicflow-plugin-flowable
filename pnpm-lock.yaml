@@ -24,9 +24,6 @@ importers:
       jsdom:
         specifier: ^31.3.0
         version: 31.3.0
-      nanoid:
-        specifier: 3.3.17
-        version: 3.3.17
       postcss:
         specifier: 8.5.23
         version: 8.5.23

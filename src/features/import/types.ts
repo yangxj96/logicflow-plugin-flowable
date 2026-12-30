@@ -1,27 +1,25 @@
 import type LogicFlow from "@logicflow/core";
+import { BPMN_PREFIX, NODE_TYPES } from "../../core/constants";
+
+/**
+ * 历史版本的导入标签别名
+ */
+const LEGACY_TAG_ALIASES: Record<string, string> = {
+    expandedSubProcess: NODE_TYPES.SUB_PROCESS,
+    manualTask: NODE_TYPES.USER_TASK,
+    businessRuleTask: NODE_TYPES.SERVICE_TASK
+};
 
 /**
  * BPMN XML 标签名 → LogicFlow 节点类型（反向映射）
  */
 export const XML_TAG_TO_TYPE: Record<string, string> = {
-    startEvent: "bpmn:startEvent",
-    endEvent: "bpmn:endEvent",
-    intermediateCatchEvent: "bpmn:intermediateCatchEvent",
-    intermediateThrowEvent: "bpmn:intermediateThrowEvent",
-    boundaryEvent: "bpmn:boundaryEvent",
-    subProcess: "bpmn:subProcess",
-    expandedSubProcess: "bpmn:subProcess", // 旧版非标准类型，统一映射为 subProcess
-    callActivity: "bpmn:callActivity",
-    userTask: "bpmn:userTask",
-    serviceTask: "bpmn:serviceTask",
-    scriptTask: "bpmn:scriptTask",
-    receiveTask: "bpmn:receiveTask",
-    manualTask: "bpmn:userTask",
-    businessRuleTask: "bpmn:serviceTask",
-    exclusiveGateway: "bpmn:exclusiveGateway",
-    parallelGateway: "bpmn:parallelGateway",
-    inclusiveGateway: "bpmn:inclusiveGateway",
-    sequenceFlow: "bpmn:sequenceFlow"
+    ...Object.fromEntries(
+        Object.values(NODE_TYPES)
+            .filter(type => type !== NODE_TYPES.PROCESS)
+            .map(type => [type.slice(`${BPMN_PREFIX}:`.length), type])
+    ),
+    ...LEGACY_TAG_ALIASES
 };
 
 /** 合法的 BPMN 流程元素标签名集合 */

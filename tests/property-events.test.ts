@@ -3,6 +3,8 @@ import { ref } from "vue";
 import type LogicFlow from "@logicflow/core";
 import { registerPropertyEvents } from "../src/panel/property/property.events";
 import { initProcessContext } from "../src/features/context/process";
+import { getSchemaByType } from "../src/features/schema";
+import { createDefaultForm } from "../src/features/schema/form";
 import type { PropertyPanelState } from "../src/panel/property/types";
 
 function createEventLf() {
@@ -32,7 +34,6 @@ function createState(): PropertyPanelState {
         lf: undefined as unknown as LogicFlow,
         mode: ref("process"),
         process: ref({ id: "process-1", name: "demo", isExecutable: true }),
-        formRef: ref(undefined),
         graphVersion: ref(0),
         currentNode: ref(undefined),
         currentEdge: ref(undefined),
@@ -164,6 +165,45 @@ describe("registerPropertyEvents", () => {
         const edgeForm = (lf.setProperties as any).mock.calls.at(-1)[1].form;
         expect(edgeForm.sourceRef).toBe("node-a");
         expect(edgeForm.targetRef).toBe("node-b");
+
+        dispose();
+    });
+
+    it("已初始化节点点击时不重复写入 properties，缺失字段时仍补全写入", () => {
+        const { lf, handlers } = createEventLf();
+        const state = createState();
+        const syncForm = createSyncForm();
+        const dispose = registerPropertyEvents({ lf, app: undefined as any, state, syncForm });
+        const nodeClick = [...handlers.get("node:click")!][0];
+        const schemas = getSchemaByType("bpmn:userTask");
+
+        nodeClick({
+            data: {
+                id: "node-1",
+                type: "bpmn:userTask",
+                text: "任务",
+                properties: {
+                    form: createDefaultForm(schemas, { id: "node-1", name: "任务" }),
+                    schemas
+                }
+            }
+        });
+        expect(lf.setProperties).not.toHaveBeenCalled();
+
+        nodeClick({
+            data: {
+                id: "node-2",
+                type: "bpmn:userTask",
+                text: "任务",
+                properties: {
+                    form: { id: "node-2", name: "任务" },
+                    schemas
+                }
+            }
+        });
+        expect(lf.setProperties).toHaveBeenCalledTimes(1);
+        const writtenForm = (lf.setProperties as any).mock.calls[0][1].form;
+        expect(Object.keys(writtenForm).sort()).toEqual(schemas.map(schema => schema.field).sort());
 
         dispose();
     });

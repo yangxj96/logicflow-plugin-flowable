@@ -1,5 +1,5 @@
 /*
- * logicflow-plugin-flowable v0.1.1
+ * logicflow-plugin-flowable v0.1.3
  * Copyright 2025 Yang XJ. All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -27,8 +27,14 @@ export type { PickerType, PickerOption, PickerRequestPayload } from "./features/
  * 基于 LogicFlow 的 BPMN 2.0 流程图可视化与建模插件，无缝对接 Flowable 工作流引擎。
  *
  * @example
+ * import LogicFlow from '@logicflow/core';
  * import Flowable from '@yangxj96/logicflow-plugin-flowable';
- * LogicFlow.use(Flowable.Plugin);
+ *
+ * const lf = new LogicFlow({
+ *     container,
+ *     plugins: [Flowable.Plugin],
+ *     pluginsOptions: { [Flowable.Plugin.pluginName]: {} }
+ * });
  *
  * // 导出 BPMN XML
  * const xml = Flowable.toBpmnXml(lf);

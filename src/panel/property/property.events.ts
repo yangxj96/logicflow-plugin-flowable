@@ -1,8 +1,8 @@
 import { type PropertyEventOptions } from "./types";
 import { getSchemaByType } from "../../features/schema";
-import { type Property } from "../../features/schema/types";
+import { createDefaultForm, fillMissingFormFields } from "../../features/schema/form";
 import { getProcessContext } from "../../features/context/process";
-import { type BpmnProperties, type FlowElementData, type FormModel, getTextValue } from "../../core/domain-types";
+import { type BpmnProperties, type FlowElementData, getTextValue } from "../../core/domain-types";
 import type LogicFlow from "@logicflow/core";
 
 /**
@@ -206,73 +206,64 @@ function ensureAndSyncForm(lf: LogicFlow, data: FlowElementData) {
     data.properties ??= {};
     const properties = data.properties as BpmnProperties;
 
-    let form = properties.form;
     const sourceNodeId = getEdgeEndpoint(data, "sourceNodeId");
     const targetNodeId = getEdgeEndpoint(data, "targetNodeId");
+    const rawText = getTextValue(data.text);
+    const context = {
+        id: data.id,
+        name: rawText !== undefined && rawText !== null ? String(rawText) : undefined,
+        sourceRef: sourceNodeId,
+        targetRef: targetNodeId
+    };
+
+    let form = properties.form;
+    let changed = !form || !properties.schemas;
 
     if (!form) {
         // 首次初始化：从 schema 构建默认值
-        form = buildFormDefaults(schemas, data);
+        form = createDefaultForm(schemas, context);
     } else {
         // 已存在：确保所有 schema 字段都在 form 中（补全新增字段）
-        for (const schema of schemas) {
-            if (!(schema.field in form)) {
-                form[schema.field] = getFieldDefault(schema, data, sourceNodeId, targetNodeId);
-            }
-        }
+        if (fillMissingFormFields(form, schemas, context)) changed = true;
         // 由模型决定的只读字段始终以当前模型为准
-        form.id = data.id;
-        const rawText = getTextValue(data.text);
-        if (rawText !== undefined && rawText !== null) {
-            form.name = String(rawText);
+        if (form.id !== data.id) {
+            form.id = data.id;
+            changed = true;
         }
-        if (schemas.some(schema => schema.field === "sourceRef") && sourceNodeId !== undefined) {
+        if (context.name !== undefined && form.name !== context.name) {
+            form.name = context.name;
+            changed = true;
+        }
+        if (
+            schemas.some(schema => schema.field === "sourceRef") &&
+            sourceNodeId !== undefined &&
+            form.sourceRef !== sourceNodeId
+        ) {
             form.sourceRef = sourceNodeId;
+            changed = true;
         }
-        if (schemas.some(schema => schema.field === "targetRef") && targetNodeId !== undefined) {
+        if (
+            schemas.some(schema => schema.field === "targetRef") &&
+            targetNodeId !== undefined &&
+            form.targetRef !== targetNodeId
+        ) {
             form.targetRef = targetNodeId;
+            changed = true;
         }
     }
 
-    // 持久化到模型（解决 getData() 浅拷贝导致的数据丢失）
-    try {
-        lf.setProperties(data.id, { form, schemas });
-    } catch {
-        // 忽略
+    // 数据未变化时跳过写入，避免每次点击都触发 properties-change 与面板重算
+    if (changed) {
+        try {
+            lf.setProperties(data.id, { form, schemas });
+        } catch {
+            // 忽略
+        }
     }
 
     // 挂载到当前事件 data 上供属性面板渲染
     properties.form = form;
     properties.schemas = schemas;
-}
-
-/**
- * 根据 schema 和当前数据构建 form 默认值
- */
-function buildFormDefaults(schemas: Property[], data: FlowElementData): FormModel {
-    const form: FormModel = {};
-    const sourceNodeId = getEdgeEndpoint(data, "sourceNodeId");
-    const targetNodeId = getEdgeEndpoint(data, "targetNodeId");
-    for (const schema of schemas) {
-        form[schema.field] = getFieldDefault(schema, data, sourceNodeId, targetNodeId);
-    }
-    return form;
-}
-
-function getFieldDefault(
-    schema: Property,
-    data: FlowElementData,
-    sourceNodeId: string | undefined,
-    targetNodeId: string | undefined
-): unknown {
-    if (schema.field === "id") return data.id ?? schema.default;
-    if (schema.field === "name") {
-        const rawText = getTextValue(data.text);
-        return rawText !== undefined && rawText !== null ? String(rawText) : schema.default;
-    }
-    if (schema.field === "sourceRef" && sourceNodeId !== undefined) return sourceNodeId;
-    if (schema.field === "targetRef" && targetNodeId !== undefined) return targetNodeId;
-    return schema.default;
 }
 
 function getEdgeEndpoint(data: FlowElementData, key: "sourceNodeId" | "targetNodeId"): string | undefined {

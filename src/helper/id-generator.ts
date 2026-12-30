@@ -5,7 +5,7 @@ export class BpmnIdGenerator {
     /**
      * 生成符合 BPMN 规范的 UUID 风格 ID
      * @param prefix 前缀，默认为 node，如 node / edge / process
-     * @returns 唯一 ID，例如 node_3f5b1a2c-4e6f-11ee-be56-0242ac120002
+     * @returns 唯一 ID，例如 node-3F5B1A2C-4E6F-11EE-BE56-0242AC120002
      */
     static generate(prefix: string = "node"): string {
         const uuid = this.uuidv4();

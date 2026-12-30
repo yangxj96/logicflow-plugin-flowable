@@ -32,8 +32,8 @@ function createMockLf(nodes: LogicFlow.NodeData[] = [], edges: LogicFlow.EdgeDat
 /** 将导入结果重新挂到 mock LogicFlow 上，便于再次导出验证往返 */
 function loadImportResult(lf: LogicFlow, result: ImportResult): void {
     const mock = lf as unknown as MockLf;
-    mock.graphModel.nodes = (result.nodes ?? []).map(data => ({ getData: () => data }));
-    mock.graphModel.edges = (result.edges ?? []).map(data => ({ getData: () => data }));
+    mock.graphModel.nodes = (result.nodes ?? []).map(data => ({ getData: () => data as LogicFlow.NodeData }));
+    mock.graphModel.edges = (result.edges ?? []).map(data => ({ getData: () => data as LogicFlow.EdgeData }));
 }
 
 function createNode(overrides: Partial<LogicFlow.NodeData> & { id: string; type: string }): LogicFlow.NodeData {
@@ -271,7 +271,7 @@ describe("边界事件宿主 attachedToRef", () => {
     it("缺少 attachedToRef 时导出报错", () => {
         const lf = createMockLf([
             createNode({ id: "node-host", type: "bpmn:userTask" }),
-            createNode({ id: "node-1", type: "bpmn:boundaryEvent", text: "超时" })
+            createNode({ id: "node-1", type: "bpmn:boundaryEvent", text: { x: 0, y: 0, value: "超时" } })
         ]);
         expect(() => toBpmnXml(lf)).toThrow(/缺少宿主活动/);
     });

@@ -13,13 +13,15 @@
 | `default`                       | 新节点或缺失字段的默认值，当前以字符串保存                                                   |
 | `type`                          | `inline` 输出为 BPMN 属性，`children` 输出为 XML 子元素                                      |
 | `component`                     | `string`、`textarea`、`number`、`boolean`、`select`、`expression` 或 `picker`                |
-| `rules`                         | 必填、长度、正则和提示定义；当前面板用于必填提示                                             |
+| `rules`                         | 必填、长度、正则和提示定义，面板映射为 Element Plus 表单规则                                 |
 | `options`                       | `select` 的选项                                                                              |
 | `cdata`                         | 脚本和表达式等内容是否使用 CDATA                                                             |
 | `pickerType` / `pickerMultiple` | Picker 类型及单多选设置                                                                      |
 | `readonly`                      | 只读展示字段（输入框禁用且不可清空），用于 `id`、`sourceRef`、`targetRef` 等由模型决定的字段 |
 
-Schema 注册表 `getSchemaByType(type)` 通过 BPMN 类型返回属性数组。元素初始化和 XML 导入都会使用同一份 Schema，避免面板字段和 XML 字段分叉。
+Schema 注册表 `getSchemaByType(type)` 通过 BPMN 类型返回属性数组。元素初始化、属性面板、XML 导入导出都使用同一份 Schema；表单默认值统一由 `src/features/schema/form.ts` 的 `createDefaultForm()` 和 `fillMissingFormFields()` 构建，避免面板字段和 XML 字段分叉。
+
+`rules` 支持 `required`、`minLength`、`maxLength`、`pattern` 和统一的 `message`，由 `src/panel/property/property.rules.ts` 转换为 Element Plus 表单规则；未提供 `message` 时按字段类型生成中文提示。
 
 ## 基础和流程属性
 
@@ -78,7 +80,7 @@ Schema 注册表 `getSchemaByType(type)` 通过 BPMN 类型返回属性数组。
 | `node:delete` / `edge:delete` | 删除当前对象时重置到流程模式          |
 | `process:change`              | 从真实流程上下文刷新流程表单快照      |
 
-首次选中元素时，`ensureAndSyncForm()` 从 Schema 建立默认值，并调用 `lf.setProperties()` 持久化到真实 Model。编辑节点或边时使用 200ms 防抖再次写回 `properties.form`；流程字段则直接同步到流程上下文。节点/连线切换、新增、删除和面板销毁时会使未决 Picker 请求失效。
+首次选中元素时，`ensureAndSyncForm()` 从 Schema 建立默认值，并调用 `lf.setProperties()` 持久化到真实 Model；已初始化且字段未变化的节点/连线再次点击时只读同步，不重复写入，避免触发 `node:properties-change` 和面板重算。编辑节点或边时使用 200ms 防抖再次写回 `properties.form`；流程字段则直接同步到流程上下文。节点/连线切换、新增、删除和面板销毁时会使未决 Picker 请求失效。
 
 ## 控件行为
 

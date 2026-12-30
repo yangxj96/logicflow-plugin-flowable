@@ -30,6 +30,9 @@ jobs:
       - run: |
           test "$(node --version)" = 'v24.14.0'
           test "$(pnpm --version)" = '12.6.0'
+      - run: pnpm run format:check
+      - run: pnpm run type-check
+      - run: pnpm run test
       - run: pnpm run build
 
       - name: Decide npm dist-tag

@@ -53,7 +53,8 @@
         "dev": "tsup --watch",
         "test": "vitest run",
         "format": "prettier --write ./src ./scripts ./tests vitest.config.ts tsup.config.ts",
-        "format:check": "prettier --check ./src ./scripts ./tests vitest.config.ts tsup.config.ts"
+        "format:check": "prettier --check ./src ./scripts ./tests vitest.config.ts tsup.config.ts",
+        "type-check": "tsc --noEmit"
     },
     "peerDependencies": {
         "@logicflow/core": "^2.2.4",
@@ -71,7 +72,6 @@
         "@logicflow/core": "2.2.4",
         "@logicflow/extension": "2.3.0",
         "jsdom": "^31.3.0",
-        "nanoid": "3.3.17",
         "postcss": "8.5.23",
         "preact": "^10.17.1",
         "prettier": "^3.7.4",
@@ -80,6 +80,6 @@
         "vitest": "^5.1.2"
     },
     "engines": {
-        "node": ">=18"
+        "node": ">=22.12"
     }
 }

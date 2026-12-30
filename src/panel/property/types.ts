@@ -2,7 +2,6 @@ import type { LogicFlow } from "@logicflow/core";
 import { type ProcessModel } from "../../features/context/types";
 import { type PickerType } from "../../features/schema/types";
 import { type App, type ComputedRef, type Ref } from "vue";
-import { type FormInstance } from "element-plus";
 import { type PickerRequestGuard } from "./picker-request";
 import { type FormSyncController } from "./form-sync";
 
@@ -31,10 +30,6 @@ export interface PropertyPanelState {
      * 流程属性
      */
     process: Ref<ProcessModel>;
-    /**
-     * 表单实例
-     */
-    formRef: Ref<FormInstance | undefined>;
     /**
      * 图数据版本号，节点增删改时递增
      */

@@ -3,6 +3,7 @@ import { BpmnIdGenerator } from "../../helper/id-generator";
 import { getProcessContext } from "../context/process";
 import { ProcessSchema } from "../schema/process";
 import { getSchemaByType } from "../schema";
+import { createDefaultForm } from "../schema/form";
 import { type Property } from "../schema/types";
 import { BPMN_ELEMENT_TAGS } from "./types";
 import { type BpmnProperties, type FormModel, getTextValue } from "../../core/domain-types";
@@ -25,6 +26,27 @@ const EVENT_DEFINITION_FIELDS = new Set([
     "errorEventDefinition",
     "terminateAll"
 ]);
+
+/** 由 extraAttrs 单独处理的连线端点字段 */
+const EXTRA_ATTR_FIELDS = new Set(["sourceRef", "targetRef"]);
+
+/** 以空元素输出的 BPMN 事件定义 */
+const EVENT_DEFINITIONS = new Set([
+    "timerEventDefinition",
+    "messageEventDefinition",
+    "signalEventDefinition",
+    "errorEventDefinition"
+]);
+
+/** 需要改写标签名的事件定义字段 */
+const TERMINATE_FIELDS = new Set(["terminateAll"]);
+
+/** 需要附加 xsi:type 的子元素字段 */
+const CONDITION_EXPRESSION_FIELDS = new Set(["conditionExpression"]);
+
+function isDocumentationField(field: string): boolean {
+    return field === "document" || field === "documentation";
+}
 
 interface ExportPoint {
     x: number;
@@ -60,8 +82,6 @@ function buildAttributes(form: FormModel, schemas: Property[]): string {
     const parts: string[] = [];
 
     // sourceRef / targetRef 由 extraAttrs 单独处理，避免重复
-    const EXTRA_ATTR_FIELDS = new Set(["sourceRef", "targetRef"]);
-
     for (const schema of schemas) {
         if (schema.type !== "inline") continue;
         if (EXTRA_ATTR_FIELDS.has(schema.field)) continue;
@@ -104,21 +124,7 @@ function buildAttributes(form: FormModel, schemas: Property[]): string {
 function buildChildren(form: FormModel, schemas: Property[], level: number): string {
     const lines: string[] = [];
 
-    // 事件定义字段列表（输出为空元素）
-    const EVENT_DEFINITIONS = new Set([
-        "timerEventDefinition",
-        "messageEventDefinition",
-        "signalEventDefinition",
-        "errorEventDefinition"
-    ]);
-
-    // terminateAll 特殊处理，输出为 terminateEventDefinition
-    const TERMINATE_FIELDS = new Set(["terminateAll"]);
-
-    // conditionExpression 需要 xsi:type 属性
-    const CONDITION_EXPRESSION_FIELDS = new Set(["conditionExpression"]);
     const rawChildren = form.__rawChildren as Record<string, string> | undefined;
-    const isDocumentationField = (field: string) => field === "document" || field === "documentation";
 
     // BPMN BaseElement 要求 documentation 位于扩展内容之前
     const childSchemas = schemas
@@ -245,18 +251,11 @@ function normalizeNodeReference(id: unknown, nodeIdMap: Map<string, string>): st
  */
 function getFormData(data: LogicFlow.NodeData | LogicFlow.EdgeData, schemas: Property[]): FormModel {
     // 1. 从 schema 构建完整默认值（确保所有属性字段都存在）
-    const form: FormModel = {};
     const rawText = getTextValue(data.text);
-
-    for (const schema of schemas) {
-        if (schema.field === "id") {
-            form[schema.field] = data.id ?? schema.default;
-        } else if (schema.field === "name") {
-            form[schema.field] = rawText ?? schema.default;
-        } else {
-            form[schema.field] = schema.default;
-        }
-    }
+    const form = createDefaultForm(schemas, {
+        id: data.id ?? undefined,
+        name: rawText !== undefined && rawText !== null ? String(rawText) : undefined
+    });
 
     // 2. 用实际存储的 form 值覆盖（用户修改过的值优先）
     const storedForm = (data.properties as BpmnProperties | undefined)?.form;
@@ -390,6 +389,13 @@ export function toBpmnXml(lf: LogicFlow): string {
 
     const normalizedNodeIds = new Set(normalizedNodes.map(node => node.id));
     const ROOT_CONTAINER = "__flowable_process_root__";
+    const nodesByContainer = new Map<string, typeof normalizedNodes>();
+    for (const node of normalizedNodes) {
+        const containerId = parentByChild.get(String(node.id)) ?? ROOT_CONTAINER;
+        const list = nodesByContainer.get(containerId) ?? [];
+        list.push(node);
+        nodesByContainer.set(containerId, list);
+    }
     const edgesByContainer = new Map<string, typeof normalizedEdges>();
 
     for (const edge of normalizedEdges) {
@@ -455,9 +461,7 @@ export function toBpmnXml(lf: LogicFlow): string {
 
     const buildContainerElements = (containerId: string, level: number): string => {
         const content: string[] = [];
-        const containerNodes = normalizedNodes.filter(
-            node => (parentByChild.get(String(node.id)) ?? ROOT_CONTAINER) === containerId
-        );
+        const containerNodes = nodesByContainer.get(containerId) ?? [];
 
         for (const node of containerNodes) {
             const tagName = getTagName(node.type);
@@ -607,6 +611,7 @@ function buildBpmnDi(
     edgeWaypoints?: Map<string, ExportPoint[]>
 ): string {
     const lines: string[] = [];
+    const nodeById = new Map(nodes.map(node => [String(node.id), node]));
     lines.push(`${indent(1)}<bpmndi:BPMNDiagram>`);
     lines.push(`${indent(2)}<bpmndi:BPMNPlane bpmnElement="${escapeXml(processId)}">`);
 
@@ -632,8 +637,8 @@ function buildBpmnDi(
         const tagName = getTagName(edge.type);
         if (!tagName) continue;
 
-        const source = nodes.find(node => node.id === edge.sourceNodeId);
-        const target = nodes.find(node => node.id === edge.targetNodeId);
+        const source = nodeById.get(String(edge.sourceNodeId));
+        const target = nodeById.get(String(edge.targetNodeId));
         if (!source || !target) continue;
 
         const explicitWaypoints = edgeWaypoints?.get(edge.id);

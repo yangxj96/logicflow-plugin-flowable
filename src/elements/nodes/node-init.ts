@@ -2,6 +2,7 @@ import type LogicFlow from "@logicflow/core";
 import { NODE_TYPE_NAMES } from "../../core/constants";
 import { type BpmnProperties, type FormModel, getTextValue } from "../../core/domain-types";
 import { getSchemaByType } from "../../features/schema";
+import { createDefaultForm, fillMissingFormFields } from "../../features/schema/form";
 import { BpmnIdGenerator } from "../../helper/id-generator";
 
 interface BpmnNodeModelLike {
@@ -33,30 +34,15 @@ export function initBpmnNodeData(model: BpmnNodeModelLike, data: LogicFlow.NodeC
     let form: FormModel;
     if (existingForm) {
         form = existingForm;
-        for (const schema of schemas) {
-            if (schema.field in form) continue;
-            if (schema.field === "id") {
-                form[schema.field] = data.id;
-            } else if (schema.field === "name") {
-                form[schema.field] = hasText ? String(rawText) : schema.default;
-            } else {
-                form[schema.field] = schema.default;
-            }
-        }
+        fillMissingFormFields(form, schemas, {
+            id: data.id,
+            name: hasText ? String(rawText) : undefined
+        });
     } else {
         if (!hasText) {
             data.text = displayText;
         }
-        form = {};
-        for (const schema of schemas) {
-            if (schema.field === "id") {
-                form[schema.field] = data.id;
-            } else if (schema.field === "name") {
-                form[schema.field] = displayText;
-            } else {
-                form[schema.field] = schema.default;
-            }
-        }
+        form = createDefaultForm(schemas, { id: data.id, name: displayText });
     }
 
     const rules = properties.rules ?? {};

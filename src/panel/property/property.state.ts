@@ -5,7 +5,6 @@ import { type ProcessModel } from "../../features/context/types";
 import { type PickerType } from "../../features/schema/types";
 import { type PropertyPanelState } from "./types";
 import { createPickerRequestGuard, getPropertyTargetKey } from "./picker-request";
-import type { FormInstance } from "element-plus";
 
 /**
  * 初始化state
@@ -19,8 +18,6 @@ export function usePropertyPanel(lf: LogicFlow, pickers: PickerType[]): Property
     // 使用快照作为面板模型，导入 XML 后通过 process:change 事件刷新，
     // 避免直接修改 LogicFlow 上的原始上下文时无法触发 Vue 响应式更新。
     const process = ref<ProcessModel>({ ...getProcessContext(lf) });
-    // 表单信息
-    const formRef = ref<FormInstance>();
     // 图数据版本：节点增删改时递增，驱动依赖 graphModel 的派生选项刷新
     const graphVersion = ref(0);
     // 当前节点
@@ -57,7 +54,6 @@ export function usePropertyPanel(lf: LogicFlow, pickers: PickerType[]): Property
         lf,
         mode,
         process,
-        formRef,
         graphVersion,
         currentNode,
         currentEdge,
