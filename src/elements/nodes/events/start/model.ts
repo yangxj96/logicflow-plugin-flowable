@@ -1,12 +1,11 @@
 import { type GraphModel } from "@logicflow/core";
 import type LogicFlow from "@logicflow/core";
 import { CircleNodeModel } from "@logicflow/core";
-import { NODE_TYPE_NAMES, NODE_TYPES } from "../../../../core/constants";
-import { type BpmnProperties, type FormModel, getTextValue } from "../../../../core/domain-types";
+import { NODE_TYPES } from "../../../../core/constants";
 import { type Property, type PropertyMethod } from "../../../../features/schema/types";
 import { StartEventSchema } from "../../../../features/schema/nodes/event/start-event";
 import { createConnectRules, getNodeBehavior } from "../../../../features/behaviors";
-import { BpmnIdGenerator } from "../../../../helper/id-generator";
+import { initBpmnNodeData } from "../../node-init";
 
 /**
  * 开始事件节点模型
@@ -37,40 +36,7 @@ export class StartEventModel extends CircleNodeModel implements PropertyMethod {
 
     initNodeData(data: LogicFlow.NodeConfig) {
         super.initNodeData(data);
-
-        // 如果导入时已经提供了 form 数据，不再重新构建
-        const properties = data.properties as BpmnProperties | undefined;
-        if (properties?.form) {
-            data.id = data.id || BpmnIdGenerator.generate("node");
-            data.properties = data.properties || {};
-            (data.properties as BpmnProperties).schemas = properties.schemas || this.getSchemas();
-            return;
-        }
-
-        // 初始化赋值
-        data.id = BpmnIdGenerator.generate("node");
-        data.text = NODE_TYPE_NAMES[this.type];
-
-        // form构建
-        const schemas = this.getSchemas();
-        const form: FormModel = {};
-        for (const schema of schemas) {
-            if (schema.field === "id") {
-                form[schema.field] = data.id;
-                continue;
-            }
-            if (schema.field === "name") {
-                form[schema.field] = getTextValue(data.text);
-                continue;
-            }
-            form[schema.field] = schema.default;
-        }
-
-        // 赋值
-        data.properties ??= {};
-        data.properties["form"] = form;
-        data.properties["schemas"] = schemas;
-        data.properties["rules"] = {};
+        initBpmnNodeData(this, data);
     }
 
     getNodeStyle() {

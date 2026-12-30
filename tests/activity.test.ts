@@ -15,7 +15,7 @@ describe("边界事件宿主候选", () => {
         expect(isActivityNodeType("bpmn:exclusiveGateway")).toBe(false);
     });
 
-    it("过滤自身并按 form.name / 文本 / id 生成候选项", () => {
+    it("过滤自身并按文本 / form.name / id 生成候选项", () => {
         const options = getActivityHostOptions(
             [
                 { id: "task-1", type: "bpmn:userTask", text: "审批", properties: { form: { name: "审批节点" } } },
@@ -29,13 +29,13 @@ describe("边界事件宿主候选", () => {
         );
 
         expect(options).toEqual([
-            { value: "task-1", label: "审批节点" },
+            { value: "task-1", label: "审批" },
             { value: "task-2", label: "自动处理" },
             { value: "task-3", label: "task-3" }
         ]);
     });
 
-    it("getNodeDisplayName 优先表单名称再回退文本与 id", () => {
+    it("getNodeDisplayName 优先文本再回退 form.name 与 id", () => {
         expect(
             getNodeDisplayName({
                 id: "a",
@@ -43,8 +43,23 @@ describe("边界事件宿主候选", () => {
                 text: "文本",
                 properties: { form: { name: "表单" } }
             })
+        ).toBe("文本");
+        expect(
+            getNodeDisplayName({
+                id: "a",
+                type: "bpmn:userTask",
+                properties: { form: { name: "表单" } }
+            })
         ).toBe("表单");
         expect(getNodeDisplayName({ id: "a", type: "bpmn:userTask", text: { value: "文本对象" } })).toBe("文本对象");
+        expect(
+            getNodeDisplayName({
+                id: "a",
+                type: "bpmn:userTask",
+                text: "文本",
+                properties: { form: { name: "" } }
+            })
+        ).toBe("文本");
         expect(getNodeDisplayName({ id: "a", type: "bpmn:userTask" })).toBe("a");
     });
 

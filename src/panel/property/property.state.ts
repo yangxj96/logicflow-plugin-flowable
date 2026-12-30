@@ -21,6 +21,8 @@ export function usePropertyPanel(lf: LogicFlow, pickers: PickerType[]): Property
     const process = ref<ProcessModel>({ ...getProcessContext(lf) });
     // 表单信息
     const formRef = ref<FormInstance>();
+    // 图数据版本：节点增删改时递增，驱动依赖 graphModel 的派生选项刷新
+    const graphVersion = ref(0);
     // 当前节点
     const currentNode = ref<LogicFlow.NodeData | undefined>(undefined);
     // 当前线
@@ -56,6 +58,7 @@ export function usePropertyPanel(lf: LogicFlow, pickers: PickerType[]): Property
         mode,
         process,
         formRef,
+        graphVersion,
         currentNode,
         currentEdge,
         formKey,

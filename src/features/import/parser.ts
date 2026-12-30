@@ -1,11 +1,15 @@
 import type LogicFlow from "@logicflow/core";
 import { getSchemaByType } from "../schema";
+import { type Property } from "../schema/types";
 import { XML_TAG_TO_TYPE, VALID_FLOW_ELEMENTS, type ImportResult } from "./types";
 import { getProcessContext } from "../context/process";
 import { BpmnIdGenerator } from "../../helper/id-generator";
 import { type BpmnProperties, type FormModel } from "../../core/domain-types";
 import { NODE_TYPES } from "../../core/constants";
 import { getNodeDisplayName } from "../activity";
+
+const FLOWABLE_NS = "http://flowable.org/bpmn";
+const DEFAULT_TARGET_NAMESPACE = "http://flowable.org/process";
 
 interface ImportedNode extends Omit<LogicFlow.NodeConfig<BpmnProperties>, "x" | "y"> {
     id: string;
@@ -69,6 +73,9 @@ export function fromBpmnXml(xmlString: string, lf: LogicFlow): ImportResult {
     const processId = processEl.getAttribute("id") || BpmnIdGenerator.generate("process");
     const processName = processEl.getAttribute("name") || "导入流程";
     const isExecutable = processEl.getAttribute("isExecutable") !== "false";
+    const rawNamespace = (definitions.getAttribute("targetNamespace") ?? "").trim();
+    const processCategory = rawNamespace === DEFAULT_TARGET_NAMESPACE ? "" : rawNamespace;
+    const processDocumentation = findChildElement(processEl, "documentation")?.textContent ?? "";
 
     // 5. 收集所有流程元素
     const nodes: ImportedNode[] = [];
@@ -143,6 +150,8 @@ export function fromBpmnXml(xmlString: string, lf: LogicFlow): ImportResult {
     ctx.id = processId;
     ctx.name = processName;
     ctx.isExecutable = isExecutable;
+    ctx.category = processCategory;
+    ctx.documentation = processDocumentation;
     // 通知属性面板刷新流程级表单。上下文对象本身不是 Vue 响应式对象，
     // 仅修改字段不会触发已经挂载的属性面板更新。
     lf.emit("process:change", { data: { ...ctx } });
@@ -357,41 +366,10 @@ function parseFlowNode(el: Element, tagName: string, usedIds: Set<string>): Impo
     // 构建 form 数据
     const schemas = getSchemaByType(type);
     const form: FormModel = {};
-
-    if (schemas.length > 0) {
-        // 先填充默认值
-        for (const schema of schemas) {
-            form[schema.field] = schema.default;
-        }
-
-        // 从 XML 属性覆盖值
-        for (const schema of schemas) {
-            if (schema.type === "inline") {
-                let attrName = schema.field;
-                if (attrName === "document") attrName = "documentation";
-                if (attrName.startsWith("flowable:")) {
-                    // flowable:assignee → 查找 flowable:assignee 属性
-                    const attrValue =
-                        el.getAttributeNS("http://flowable.org/bpmn", attrName.replace("flowable:", "")) ??
-                        el.getAttribute(attrName);
-                    if (attrValue != null) form[schema.field] = attrValue;
-                } else {
-                    const attrValue = el.getAttribute(attrName);
-                    if (attrValue != null) form[schema.field] = attrValue;
-                }
-            } else if (schema.type === "children") {
-                // 查找子元素（部分字段名与 BPMN 标签名不一致）
-                let childTag = schema.field;
-                if (childTag === "document") childTag = "documentation";
-                if (childTag === "terminateAll") childTag = "terminateEventDefinition";
-                const child = findChildElement(el, childTag);
-                if (child) {
-                    // 布尔型子元素只表示开关状态，与面板/schema 默认值一致存为字符串 "true"/"false"
-                    form[schema.field] = schema.component === "boolean" ? "true" : child.textContent || "";
-                }
-            }
-        }
+    for (const schema of schemas) {
+        form[schema.field] = schema.default;
     }
+    applySchemaFieldsFromXml(el, schemas, form);
 
     // id / name 特殊处理
     form.id = id;
@@ -400,12 +378,47 @@ function parseFlowNode(el: Element, tagName: string, usedIds: Set<string>): Impo
     return {
         id,
         type,
-        text: name || tagName,
+        // 无 name 时保持空文本，避免把标签名当作 BPMN name 再次导出
+        text: name,
         properties: {
             form,
             schemas
         }
     };
+}
+
+/**
+ * 按 Schema 从 XML 元素读取 inline 属性与 children 子元素
+ */
+function applySchemaFieldsFromXml(el: Element, schemas: Property[], form: FormModel): void {
+    for (const schema of schemas) {
+        if (schema.type === "inline") {
+            let attrName = schema.field;
+            if (attrName === "document") attrName = "documentation";
+            if (attrName.startsWith("flowable:")) {
+                const bareName = attrName.slice("flowable:".length);
+                let attrValue = el.getAttributeNS(FLOWABLE_NS, bareName) ?? el.getAttribute(attrName);
+                // 兼容旧版本导出的无前缀 skipExpression 属性
+                if (attrValue == null && schema.field === "flowable:skipExpression") {
+                    attrValue = el.getAttribute("skipExpression");
+                }
+                if (attrValue != null) form[schema.field] = attrValue;
+            } else {
+                const attrValue = el.getAttribute(attrName);
+                if (attrValue != null) form[schema.field] = attrValue;
+            }
+        } else if (schema.type === "children") {
+            // 部分字段名与 BPMN 标签名不一致
+            let childTag = schema.field;
+            if (childTag === "document") childTag = "documentation";
+            if (childTag === "terminateAll") childTag = "terminateEventDefinition";
+            const child = findChildElement(el, childTag);
+            if (child) {
+                // 布尔型子元素只表示开关状态，与面板/schema 默认值一致存为字符串 "true"/"false"
+                form[schema.field] = schema.component === "boolean" ? "true" : child.textContent || "";
+            }
+        }
+    }
 }
 
 /**
@@ -441,16 +454,11 @@ function parseSequenceFlow(el: Element, usedIds: Set<string>): ImportedEdge | nu
     for (const schema of schemas) {
         form[schema.field] = schema.default;
     }
+    applySchemaFieldsFromXml(el, schemas, form);
     form.id = id;
     form.name = name;
     form.sourceRef = sourceRef;
     form.targetRef = targetRef;
-
-    // 读取 conditionExpression
-    const condEl = findChildElement(el, "conditionExpression");
-    if (condEl) {
-        form.conditionExpression = condEl.textContent || "";
-    }
 
     return {
         id,

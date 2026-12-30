@@ -61,8 +61,14 @@ export function registerPropertyEvents(options: PropertyEventOptions): () => voi
         state.pickerGuard.invalidateAll();
         run(() => {
             reset();
+            state.graphVersion.value += 1;
             state.process.value = { ...getProcessContext(lf) };
         });
+    };
+
+    // 节点/边属性或文本变化时递增版本，驱动活动宿主候选项等派生数据刷新
+    const handleGraphMutation = () => {
+        state.graphVersion.value += 1;
     };
 
     // ===== 新增节点（DND / add）=====
@@ -75,6 +81,7 @@ export function registerPropertyEvents(options: PropertyEventOptions): () => voi
             state.mode.value = "node";
             state.currentNode.value = data;
             state.currentEdge.value = undefined;
+            state.graphVersion.value += 1;
             ensureAndSyncForm(lf, data);
         });
     };
@@ -89,6 +96,7 @@ export function registerPropertyEvents(options: PropertyEventOptions): () => voi
             state.mode.value = "edge";
             state.currentNode.value = undefined;
             state.currentEdge.value = data;
+            state.graphVersion.value += 1;
             ensureAndSyncForm(lf, data);
         });
     };
@@ -98,6 +106,7 @@ export function registerPropertyEvents(options: PropertyEventOptions): () => voi
         syncForm.flush();
         state.pickerGuard.invalidateAll();
         run(() => {
+            state.graphVersion.value += 1;
             if (state.currentNode.value?.id === data.id) {
                 reset();
             }
@@ -117,6 +126,7 @@ export function registerPropertyEvents(options: PropertyEventOptions): () => voi
         state.pickerGuard.invalidateAll();
         run(() => {
             reset();
+            state.graphVersion.value += 1;
         });
     };
     const handleUndo = (...args: Parameters<Undo>): ReturnType<Undo> => {
@@ -158,6 +168,8 @@ export function registerPropertyEvents(options: PropertyEventOptions): () => voi
     lf.on("edge:add", handleEdgeAdd);
     lf.on("node:delete", handleDelete);
     lf.on("edge:delete", handleDelete);
+    lf.on("node:properties-change", handleGraphMutation);
+    lf.on("text:update", handleGraphMutation);
 
     return () => {
         state.pickerGuard.invalidateAll();
@@ -173,6 +185,8 @@ export function registerPropertyEvents(options: PropertyEventOptions): () => voi
         lf.off("edge:add", handleEdgeAdd);
         lf.off("node:delete", handleDelete);
         lf.off("edge:delete", handleDelete);
+        lf.off("node:properties-change", handleGraphMutation);
+        lf.off("text:update", handleGraphMutation);
     };
 }
 
@@ -193,6 +207,8 @@ function ensureAndSyncForm(lf: LogicFlow, data: FlowElementData) {
     const properties = data.properties as BpmnProperties;
 
     let form = properties.form;
+    const sourceNodeId = getEdgeEndpoint(data, "sourceNodeId");
+    const targetNodeId = getEdgeEndpoint(data, "targetNodeId");
 
     if (!form) {
         // 首次初始化：从 schema 构建默认值
@@ -201,14 +217,20 @@ function ensureAndSyncForm(lf: LogicFlow, data: FlowElementData) {
         // 已存在：确保所有 schema 字段都在 form 中（补全新增字段）
         for (const schema of schemas) {
             if (!(schema.field in form)) {
-                if (schema.field === "id") {
-                    form[schema.field] = data.id ?? schema.default;
-                } else if (schema.field === "name") {
-                    form[schema.field] = getTextValue(data.text) ?? schema.default;
-                } else {
-                    form[schema.field] = schema.default;
-                }
+                form[schema.field] = getFieldDefault(schema, data, sourceNodeId, targetNodeId);
             }
+        }
+        // 由模型决定的只读字段始终以当前模型为准
+        form.id = data.id;
+        const rawText = getTextValue(data.text);
+        if (rawText !== undefined && rawText !== null) {
+            form.name = String(rawText);
+        }
+        if (schemas.some(schema => schema.field === "sourceRef") && sourceNodeId !== undefined) {
+            form.sourceRef = sourceNodeId;
+        }
+        if (schemas.some(schema => schema.field === "targetRef") && targetNodeId !== undefined) {
+            form.targetRef = targetNodeId;
         }
     }
 
@@ -229,14 +251,31 @@ function ensureAndSyncForm(lf: LogicFlow, data: FlowElementData) {
  */
 function buildFormDefaults(schemas: Property[], data: FlowElementData): FormModel {
     const form: FormModel = {};
+    const sourceNodeId = getEdgeEndpoint(data, "sourceNodeId");
+    const targetNodeId = getEdgeEndpoint(data, "targetNodeId");
     for (const schema of schemas) {
-        if (schema.field === "id" && data.id) {
-            form[schema.field] = data.id;
-        } else if (schema.field === "name" && data.text) {
-            form[schema.field] = getTextValue(data.text);
-        } else {
-            form[schema.field] = schema.default;
-        }
+        form[schema.field] = getFieldDefault(schema, data, sourceNodeId, targetNodeId);
     }
     return form;
+}
+
+function getFieldDefault(
+    schema: Property,
+    data: FlowElementData,
+    sourceNodeId: string | undefined,
+    targetNodeId: string | undefined
+): unknown {
+    if (schema.field === "id") return data.id ?? schema.default;
+    if (schema.field === "name") {
+        const rawText = getTextValue(data.text);
+        return rawText !== undefined && rawText !== null ? String(rawText) : schema.default;
+    }
+    if (schema.field === "sourceRef" && sourceNodeId !== undefined) return sourceNodeId;
+    if (schema.field === "targetRef" && targetNodeId !== undefined) return targetNodeId;
+    return schema.default;
+}
+
+function getEdgeEndpoint(data: FlowElementData, key: "sourceNodeId" | "targetNodeId"): string | undefined {
+    const value = (data as unknown as Record<string, unknown>)[key];
+    return typeof value === "string" ? value : undefined;
 }

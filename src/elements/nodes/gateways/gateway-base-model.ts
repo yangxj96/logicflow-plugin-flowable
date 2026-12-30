@@ -1,5 +1,6 @@
 import LogicFlow, { DiamondNodeModel, GraphModel } from "@logicflow/core";
 import { createConnectRules, getNodeBehavior } from "../../../features/behaviors";
+import { initBpmnNodeData } from "../node-init";
 
 /**
  * 网关通用基类模型
@@ -19,6 +20,7 @@ export class GatewayBaseModel extends DiamondNodeModel {
 
     override initNodeData(data: LogicFlow.NodeConfig) {
         super.initNodeData(data);
+        initBpmnNodeData(this, data);
 
         this.setProperties({
             rx: 24,

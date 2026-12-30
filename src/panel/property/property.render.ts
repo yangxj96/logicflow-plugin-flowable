@@ -248,6 +248,8 @@ function renderControl(
             // activity 默认使用插件内置的画布活动选择器；
             // 若使用方在 pickers 中显式声明 activity，则改由 property:picker 交给宿主接管。
             if (pickerType === "activity" && !enabled) {
+                // 读取版本号以在图数据变化时重新计算候选列表
+                state.graphVersion.value;
                 const options = getActivityHostOptions(
                     state.lf.graphModel.nodes.map(node => node.getData()),
                     state.currentNode.value?.id
@@ -399,7 +401,8 @@ function renderControl(
             return h(ElInput, {
                 modelValue: String(model[field] ?? ""),
                 placeholder: `请输入${schema.label}`,
-                clearable: true,
+                clearable: !schema.readonly,
+                disabled: Boolean(schema.readonly),
                 "onUpdate:modelValue": onUpdate
             });
     }

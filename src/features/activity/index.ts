@@ -39,7 +39,8 @@ export function getNodeDisplayName(node: ActivityHostCandidate): string {
     const properties = node.properties as { form?: Record<string, unknown> } | undefined;
     const formName = properties?.form?.name;
     const text = getTextValue(node.text as LogicFlow.TextConfig | string | undefined);
-    const name = formName ?? text;
+    const hasText = text !== undefined && text !== null && String(text) !== "";
+    const name = hasText ? text : formName;
     return name == null || name === "" ? node.id : String(name);
 }
 

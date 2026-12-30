@@ -5,10 +5,6 @@ import type { ComponentChildren } from "preact";
  * 并行网关视图
  */
 export abstract class GatewayBaseView extends DiamondNode {
-    getText() {
-        return null;
-    }
-
     protected abstract renderInnerIcon(
         x: number,
         y: number,

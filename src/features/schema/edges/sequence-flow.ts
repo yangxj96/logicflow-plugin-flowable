@@ -12,9 +12,7 @@ export const SequenceFlowSchema: Property[] = [
         type: "inline",
         component: "string",
         default: "",
-        rules: {
-            required: true
-        }
+        readonly: true
     },
     {
         field: "targetRef",
@@ -22,9 +20,7 @@ export const SequenceFlowSchema: Property[] = [
         type: "inline",
         component: "string",
         default: "",
-        rules: {
-            required: true
-        }
+        readonly: true
     },
     {
         field: "conditionExpression",
@@ -35,7 +31,7 @@ export const SequenceFlowSchema: Property[] = [
         cdata: true
     },
     {
-        field: "skipExpression",
+        field: "flowable:skipExpression",
         label: "跳过表达式",
         type: "inline",
         component: "expression",

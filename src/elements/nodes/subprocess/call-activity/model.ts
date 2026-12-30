@@ -2,8 +2,8 @@ import { type GraphModel } from "@logicflow/core";
 import type LogicFlow from "@logicflow/core";
 import { RectNodeModel } from "@logicflow/core";
 import { NODE_TYPES } from "../../../../core/constants";
-import { type BpmnProperties } from "../../../../core/domain-types";
 import { createConnectRules, getNodeBehavior } from "../../../../features/behaviors";
+import { initBpmnNodeData } from "../../node-init";
 
 /**
  * 调用活动节点模型
@@ -24,7 +24,7 @@ export class CallActivityModel extends RectNodeModel {
 
     initNodeData(data: LogicFlow.NodeConfig) {
         super.initNodeData(data);
-        if ((data.properties as BpmnProperties | undefined)?.form) return;
+        initBpmnNodeData(this, data);
     }
 
     private applyConnectRules(): void {

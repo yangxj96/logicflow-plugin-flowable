@@ -9,7 +9,8 @@ export const BaseSchema: Property[] = [
         label: "ID",
         type: "inline",
         component: "string",
-        default: ""
+        default: "",
+        readonly: true
     },
     {
         field: "name",

@@ -38,9 +38,9 @@ export function createSourceRules(behavior: NodeBehavior): ConnectRule[] {
     if (behavior.maxOut > 0) {
         rules.push({
             message: `${behavior.type} 最多只能连出 ${behavior.maxOut} 条线`,
-            validate: source => {
+            validate: (source, _target, _sourceAnchor, _targetAnchor, edgeID) => {
                 if (!source) return true;
-                const outgoingCount = countOutgoing(source);
+                const outgoingCount = countOutgoing(source, edgeID);
                 // 创建新线时，当前 outgoingCount 还没包含新线，所以用 <
                 return outgoingCount < behavior.maxOut;
             }
@@ -50,11 +50,11 @@ export function createSourceRules(behavior: NodeBehavior): ConnectRule[] {
     // 防止重复连线
     rules.push({
         message: "两个节点之间已存在连线",
-        validate: (source, target) => {
+        validate: (source, target, _sourceAnchor, _targetAnchor, edgeID) => {
             if (!source || !target) return true;
             const graphModel = source.graphModel;
             const edges = graphModel.getNodeEdges(source.id);
-            return !edges.some(e => e.sourceNodeId === source.id && e.targetNodeId === target.id);
+            return !edges.some(e => e.id !== edgeID && e.sourceNodeId === source.id && e.targetNodeId === target.id);
         }
     });
 
@@ -91,9 +91,9 @@ export function createTargetRules(behavior: NodeBehavior): ConnectRule[] {
     if (behavior.maxIn > 0) {
         rules.push({
             message: `${behavior.type} 最多只能连入 ${behavior.maxIn} 条线`,
-            validate: (_source, target) => {
+            validate: (_source, target, _sourceAnchor, _targetAnchor, edgeID) => {
                 if (!target) return true;
-                const incomingCount = countIncoming(target);
+                const incomingCount = countIncoming(target, edgeID);
                 return incomingCount < behavior.maxIn;
             }
         });
@@ -118,19 +118,19 @@ export function createConnectRules(behavior: NodeBehavior): {
 /**
  * 统计节点的出线数量
  */
-function countOutgoing(node: BaseNodeModel): number {
+function countOutgoing(node: BaseNodeModel, excludeEdgeId?: string): number {
     const graphModel = node.graphModel;
     if (!graphModel) return 0;
     const edges = graphModel.getNodeEdges(node.id);
-    return edges.filter(e => e.sourceNodeId === node.id).length;
+    return edges.filter(e => e.sourceNodeId === node.id && e.id !== excludeEdgeId).length;
 }
 
 /**
  * 统计节点的入线数量
  */
-function countIncoming(node: BaseNodeModel): number {
+function countIncoming(node: BaseNodeModel, excludeEdgeId?: string): number {
     const graphModel = node.graphModel;
     if (!graphModel) return 0;
     const edges = graphModel.getNodeEdges(node.id);
-    return edges.filter(e => e.targetNodeId === node.id).length;
+    return edges.filter(e => e.targetNodeId === node.id && e.id !== excludeEdgeId).length;
 }

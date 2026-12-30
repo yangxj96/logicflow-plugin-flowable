@@ -262,12 +262,19 @@ export function toBpmnXml(lf: LogicFlow): string {
         if (originalId) nodeIdMap.set(originalId, id);
         return { ...node, id };
     });
-    const normalizedEdges = edges.map(edge => ({
-        ...edge,
-        id: normalizeUniqueBpmnId(edge.id, "edge", usedIds, true),
-        sourceNodeId: normalizeNodeReference(edge.sourceNodeId, nodeIdMap),
-        targetNodeId: normalizeNodeReference(edge.targetNodeId, nodeIdMap)
-    }));
+    const edgeIdMap = new Map<string, string>();
+    const normalizedEdges = edges.map(edge => {
+        const originalId = String(edge.id ?? "");
+        const id = normalizeUniqueBpmnId(edge.id, "edge", usedIds, true);
+        if (originalId) edgeIdMap.set(originalId, id);
+        return {
+            ...edge,
+            id,
+            sourceNodeId: normalizeNodeReference(edge.sourceNodeId, nodeIdMap),
+            targetNodeId: normalizeNodeReference(edge.targetNodeId, nodeIdMap)
+        };
+    });
+    const normalizedNodeIds = new Set(normalizedNodes.map(node => node.id));
     const processForm: FormModel = {
         id: processId,
         name: process.name,
@@ -335,6 +342,25 @@ export function toBpmnXml(lf: LogicFlow): string {
             form.attachedToRef = hostId;
         }
 
+        // 网关默认流引用随导出边 ID 规范化并校验必须是当前网关的出线
+        if (schemas.some(schema => schema.field === "default" && schema.type === "inline")) {
+            const rawDefault = String(form.default ?? "").trim();
+            if (rawDefault) {
+                const gatewayName = String(form.name || node.id);
+                const defaultEdgeId =
+                    edgeIdMap.get(rawDefault) ??
+                    (normalizedEdges.some(edge => edge.id === rawDefault) ? rawDefault : "");
+                const defaultEdge = normalizedEdges.find(edge => edge.id === defaultEdgeId);
+                if (!defaultEdge) {
+                    throw new Error(`网关「${gatewayName}」的默认流不存在：${rawDefault}`);
+                }
+                if (defaultEdge.sourceNodeId !== node.id) {
+                    throw new Error(`网关「${gatewayName}」的默认流必须是该网关的出线`);
+                }
+                form.default = defaultEdgeId;
+            }
+        }
+
         lines.push(buildElement(tagName, form, schemas, 2));
     }
 
@@ -345,6 +371,10 @@ export function toBpmnXml(lf: LogicFlow): string {
 
         const schemas = (edge.properties?.schemas ?? getSchemaByType(edge.type)) as Property[];
         const form = getFormData(edge, schemas);
+
+        if (!normalizedNodeIds.has(edge.sourceNodeId) || !normalizedNodeIds.has(edge.targetNodeId)) {
+            throw new Error(`顺序流「${String(form.name || edge.id)}」引用了不存在的节点`);
+        }
 
         const extraAttrs = [
             `sourceRef="${escapeXml(edge.sourceNodeId)}"`,

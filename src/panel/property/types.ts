@@ -36,6 +36,10 @@ export interface PropertyPanelState {
      */
     formRef: Ref<FormInstance | undefined>;
     /**
+     * 图数据版本号，节点增删改时递增
+     */
+    graphVersion: Ref<number>;
+    /**
      * 当前选中节点
      */
     currentNode: Ref<LogicFlow.NodeData | undefined>;

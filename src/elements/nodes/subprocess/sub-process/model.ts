@@ -2,8 +2,8 @@ import { type GraphModel } from "@logicflow/core";
 import type LogicFlow from "@logicflow/core";
 import { DynamicGroupNodeModel } from "@logicflow/extension";
 import { NODE_TYPES } from "../../../../core/constants";
-import { type BpmnProperties } from "../../../../core/domain-types";
 import { createConnectRules, getNodeBehavior } from "../../../../features/behaviors";
+import { initBpmnNodeData } from "../../node-init";
 
 /**
  * 嵌入式子流程节点模型
@@ -13,12 +13,18 @@ export class SubProcessModel extends DynamicGroupNodeModel {
 
     constructor(data: LogicFlow.NodeConfig, graphModel: GraphModel) {
         super(data, graphModel);
-        this.width = 200;
-        this.height = 160;
+        const properties = data.properties as { width?: unknown; height?: unknown } | undefined;
+        const width = typeof properties?.width === "number" ? properties.width : 200;
+        const height = typeof properties?.height === "number" ? properties.height : 160;
+        this.width = width;
+        this.height = height;
+        this.expandWidth = width;
+        this.expandHeight = height;
         this.radius = 8;
         this.resizable = true;
         this.isAllowIncoming = true;
         this.isAllowOutgoing = true;
+        this.setProperties({ width, height });
         this.applyConnectRules();
     }
 
@@ -29,9 +35,7 @@ export class SubProcessModel extends DynamicGroupNodeModel {
         this.resizable = true;
         this.isAllowIncoming = true;
         this.isAllowOutgoing = true;
-
-        // 导入场景：form 数据已存在，无需重建
-        if ((data.properties as BpmnProperties | undefined)?.form) return;
+        initBpmnNodeData(this, data);
     }
 
     setAttributes() {

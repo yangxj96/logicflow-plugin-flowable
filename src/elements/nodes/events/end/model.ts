@@ -1,6 +1,7 @@
 import LogicFlow, { CircleNodeModel, GraphModel } from "@logicflow/core";
 import { NODE_TYPES } from "../../../../core/constants";
 import { createConnectRules, getNodeBehavior } from "../../../../features/behaviors";
+import { initBpmnNodeData } from "../../node-init";
 
 /**
  * 结束事件节点模型
@@ -27,6 +28,7 @@ export class EndEventModel extends CircleNodeModel {
 
     initNodeData(data: LogicFlow.NodeConfig) {
         super.initNodeData(data);
+        initBpmnNodeData(this, data);
     }
 
     getNodeStyle() {

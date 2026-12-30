@@ -33,6 +33,7 @@ function createState(): PropertyPanelState {
         mode: ref("process"),
         process: ref({ id: "process-1", name: "demo", isExecutable: true }),
         formRef: ref(undefined),
+        graphVersion: ref(0),
         currentNode: ref(undefined),
         currentEdge: ref(undefined),
         formKey: ref("form-process"),
@@ -123,5 +124,47 @@ describe("registerPropertyEvents", () => {
         dispose();
         expect(lf.undo).toBe(originalUndo);
         expect(lf.redo).toBe(originalRedo);
+    });
+
+    it("属性/文本变化递增 graphVersion，点击时同步名称与连线端点", () => {
+        const { lf, handlers } = createEventLf();
+        const state = createState();
+        const syncForm = createSyncForm();
+        const dispose = registerPropertyEvents({ lf, app: undefined as any, state, syncForm });
+
+        const propertiesChange = [...handlers.get("node:properties-change")!][0];
+        propertiesChange();
+        expect(state.graphVersion.value).toBe(1);
+        const textUpdate = [...handlers.get("text:update")!][0];
+        textUpdate();
+        expect(state.graphVersion.value).toBe(2);
+
+        const nodeClick = [...handlers.get("node:click")!][0];
+        nodeClick({
+            data: {
+                id: "node-1",
+                type: "bpmn:userTask",
+                text: "新名称",
+                properties: { form: { id: "node-1", name: "旧名称" } }
+            }
+        });
+        expect((lf.setProperties as any).mock.calls.at(-1)[1].form.name).toBe("新名称");
+
+        const edgeClick = [...handlers.get("edge:click")!][0];
+        edgeClick({
+            data: {
+                id: "edge-1",
+                type: "bpmn:sequenceFlow",
+                text: "flow",
+                sourceNodeId: "node-a",
+                targetNodeId: "node-b",
+                properties: { form: { id: "edge-1", name: "flow", sourceRef: "old-a", targetRef: "old-b" } }
+            }
+        });
+        const edgeForm = (lf.setProperties as any).mock.calls.at(-1)[1].form;
+        expect(edgeForm.sourceRef).toBe("node-a");
+        expect(edgeForm.targetRef).toBe("node-b");
+
+        dispose();
     });
 });

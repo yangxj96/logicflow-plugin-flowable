@@ -1,5 +1,6 @@
 import LogicFlow, { GraphModel, RectNodeModel } from "@logicflow/core";
 import { createConnectRules, getNodeBehavior } from "../../../features/behaviors";
+import { initBpmnNodeData } from "../node-init";
 
 /**
  * 抽象的任务模型
@@ -21,6 +22,11 @@ export class TaskBaseModel extends RectNodeModel {
 
         // 直接在实例上设置连接规则
         this.applyConnectRules();
+    }
+
+    override initNodeData(data: LogicFlow.NodeConfig) {
+        super.initNodeData(data);
+        initBpmnNodeData(this, data);
     }
 
     /**

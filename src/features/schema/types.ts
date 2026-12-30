@@ -123,6 +123,10 @@ export interface Property {
      * 是否多选（picker 模式下）
      */
     pickerMultiple?: boolean;
+    /**
+     * 是否只读（仅用于展示，不允许在属性面板编辑）
+     */
+    readonly?: boolean;
 }
 
 /**
