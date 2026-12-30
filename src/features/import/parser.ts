@@ -205,12 +205,14 @@ function parseFlowNode(el: Element, tagName: string, usedIds: Set<string>): Impo
                     if (attrValue != null) form[schema.field] = attrValue;
                 }
             } else if (schema.type === "children") {
-                // 查找子元素
+                // 查找子元素（部分字段名与 BPMN 标签名不一致）
                 let childTag = schema.field;
                 if (childTag === "document") childTag = "documentation";
+                if (childTag === "terminateAll") childTag = "terminateEventDefinition";
                 const child = findChildElement(el, childTag);
                 if (child) {
-                    form[schema.field] = child.textContent || "";
+                    // 布尔型子元素只表示开关状态，与面板/schema 默认值一致存为字符串 "true"/"false"
+                    form[schema.field] = schema.component === "boolean" ? "true" : child.textContent || "";
                 }
             }
         }

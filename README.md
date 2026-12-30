@@ -401,6 +401,9 @@ pnpm run dev
 # 构建 ESM、CJS、.d.ts 和 CSS 产物
 pnpm run build
 
+# 运行单元测试
+pnpm run test
+
 # 格式检查
 pnpm run format:check
 

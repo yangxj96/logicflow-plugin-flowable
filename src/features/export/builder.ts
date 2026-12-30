@@ -51,11 +51,17 @@ function buildAttributes(form: FormModel, schemas: Property[]): string {
         if (EXTRA_ATTR_FIELDS.has(schema.field)) continue;
 
         const value = form[schema.field];
+        const isRequired = schema.field === "id" || schema.field === "name";
 
         // id / name 始终输出（BPMN 必要属性），其他空值跳过
-        const isRequired = schema.field === "id" || schema.field === "name";
-        if (!isRequired && (value == null || value === "" || value === false || value === "false")) continue;
-        if (isRequired && (value == null || value === "")) continue;
+        if (value == null || value === "") continue;
+
+        if (!isRequired && (value === false || value === "false")) {
+            // 默认值为 true 的布尔属性必须显式输出 false，
+            // 否则省略后会被 BPMN 默认语义解释为 true。
+            const mustEmitFalse = schema.component === "boolean" && schema.default === "true";
+            if (!mustEmitFalse) continue;
+        }
 
         const attrName = fieldToAttrName(schema.field);
 
@@ -95,6 +101,9 @@ function buildChildren(form: FormModel, schemas: Property[], level: number): str
 
         const value = form[schema.field];
         if (value == null || value === "" || value === false) continue;
+        // 布尔型子元素的表单值与 schema 默认值均为字符串 "true"/"false"，
+        // false 表示不启用对应子元素，不能输出。
+        if (schema.component === "boolean" && value === "false") continue;
 
         // 事件定义：输出为空元素
         if (EVENT_DEFINITIONS.has(schema.field)) {
@@ -283,7 +292,11 @@ export function toBpmnXml(lf: LogicFlow): string {
 
     // process 开始标签（含属性 + 文档子元素）
     const processAttrs = buildAttributes(processForm, ProcessSchema);
-    const processAttrStr = processAttrs.includes("isExecutable") ? processAttrs : `${processAttrs} isExecutable="true"`;
+    // buildAttributes 已按 schema 输出 isExecutable，此处仅兜底异常缺省值
+    const isExecutable = String(process.isExecutable ?? true) !== "false";
+    const processAttrStr = processAttrs.includes('isExecutable="')
+        ? processAttrs
+        : `${processAttrs} isExecutable="${isExecutable}"`;
     const processDocs = buildChildren(processForm, ProcessSchema, 2);
 
     lines.push("");
@@ -336,6 +349,32 @@ export function toBpmnXml(lf: LogicFlow): string {
 }
 
 /**
+ * 读取节点实际渲染尺寸。
+ *
+ * LogicFlow 的 model.getData() 把实际尺寸写在 properties.width / properties.height，
+ * 不保证存在顶层 width / height；旧数据或外部数据可能只带顶层尺寸。
+ */
+function getNodeSize(node: LogicFlow.NodeData): { width: number; height: number } {
+    const properties = node.properties as { width?: unknown; height?: unknown } | undefined;
+
+    let width = 120;
+    if (typeof properties?.width === "number") {
+        width = properties.width;
+    } else if (typeof node.width === "number") {
+        width = node.width;
+    }
+
+    let height = 70;
+    if (typeof properties?.height === "number") {
+        height = properties.height;
+    } else if (typeof node.height === "number") {
+        height = node.height;
+    }
+
+    return { width, height };
+}
+
+/**
  * 构建 BPMN DI 段（节点坐标 + 连线路径点）
  */
 function buildBpmnDi(processId: string, nodes: LogicFlow.NodeData[], edges: LogicFlow.EdgeData[]): string {
@@ -348,10 +387,10 @@ function buildBpmnDi(processId: string, nodes: LogicFlow.NodeData[], edges: Logi
         const tagName = getTagName(node.type);
         if (!tagName || tagName === "sequenceFlow") continue;
 
-        const x = Math.round(node.x ?? 0);
-        const y = Math.round(node.y ?? 0);
-        const w = typeof node.width === "number" ? node.width : 120;
-        const h = typeof node.height === "number" ? node.height : 70;
+        const { width: w, height: h } = getNodeSize(node);
+        // LogicFlow 节点使用中心点坐标，BPMN DI 的 Bounds 使用左上角坐标。
+        const x = Math.round((node.x ?? 0) - w / 2);
+        const y = Math.round((node.y ?? 0) - h / 2);
 
         lines.push(
             `${indent(3)}<bpmndi:BPMNShape id="shape-${escapeXml(node.id)}" bpmnElement="${escapeXml(node.id)}">`
@@ -369,10 +408,8 @@ function buildBpmnDi(processId: string, nodes: LogicFlow.NodeData[], edges: Logi
         const target = nodes.find(node => node.id === edge.targetNodeId);
 
         if (source && target) {
-            const sourceWidth = typeof source.width === "number" ? source.width : 120;
-            const sourceHeight = typeof source.height === "number" ? source.height : 70;
-            const targetWidth = typeof target.width === "number" ? target.width : 120;
-            const targetHeight = typeof target.height === "number" ? target.height : 70;
+            const { width: sourceWidth, height: sourceHeight } = getNodeSize(source);
+            const { width: targetWidth, height: targetHeight } = getNodeSize(target);
             const sx = Math.round((source.x ?? 0) + sourceWidth / 2);
             const sy = Math.round((source.y ?? 0) + sourceHeight / 2);
             const tx = Math.round((target.x ?? 0) + targetWidth / 2);
