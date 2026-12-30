@@ -17,8 +17,6 @@ export class TaskBaseModel extends RectNodeModel {
         // 不允许缩放
         this.resizable = false;
         // 允许连入 / 连出
-        this.isAllowIncoming = true;
-        this.isAllowOutgoing = true;
 
         // 直接在实例上设置连接规则
         this.applyConnectRules();

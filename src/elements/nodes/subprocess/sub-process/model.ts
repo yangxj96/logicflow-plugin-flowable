@@ -22,8 +22,6 @@ export class SubProcessModel extends DynamicGroupNodeModel {
         this.expandHeight = height;
         this.radius = 8;
         this.resizable = true;
-        this.isAllowIncoming = true;
-        this.isAllowOutgoing = true;
         this.setProperties({ width, height });
         this.applyConnectRules();
     }
@@ -33,8 +31,6 @@ export class SubProcessModel extends DynamicGroupNodeModel {
 
         // 确保可缩放、可连线（DynamicGroupNodeModel 可能重置）
         this.resizable = true;
-        this.isAllowIncoming = true;
-        this.isAllowOutgoing = true;
         initBpmnNodeData(this, data);
     }
 

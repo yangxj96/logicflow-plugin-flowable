@@ -6,9 +6,9 @@
 
 Spectra 工作流入口由 `src/plugin/router/modules/system.ts` 注册：
 
-| 路由 | 页面 |
-|---|---|
-| `/system/workflow` | 流程定义列表 |
+| 路由                | 页面                             |
+| ------------------- | -------------------------------- |
+| `/system/workflow`  | 流程定义列表                     |
 | `/system/flow-edit` | `WorkflowDesigner` 创建/编辑流程 |
 
 流程编辑页通过 query 参数区分模式：
@@ -23,19 +23,19 @@ Spectra 创建 LogicFlow 时注册 `Control`、`SelectionSelect` 和 `Flowable.P
 
 ```typescript
 const lf = new LogicFlow({
-  container,
-  grid: true,
-  idGenerator: type => {
-    const prefix = type === "bpmn:sequenceFlow" ? "edge" : "node";
-    return `${prefix}-${crypto.randomUUID()}`;
-  },
-  plugins: [Control, SelectionSelect, Flowable.Plugin],
-  pluginsOptions: {
-    flowable: {
-      panel: { dnd: graph, property: panel },
-      pickers: ["user", "group", "javaClass", "process"]
+    container,
+    grid: true,
+    idGenerator: type => {
+        const prefix = type === "bpmn:sequenceFlow" ? "edge" : "node";
+        return `${prefix}-${crypto.randomUUID()}`;
+    },
+    plugins: [Control, SelectionSelect, Flowable.Plugin],
+    pluginsOptions: {
+        flowable: {
+            panel: { dnd: graph, property: panel },
+            pickers: ["user", "group", "javaClass", "process"]
+        }
     }
-  }
 });
 ```
 
@@ -67,13 +67,13 @@ Flowable.fromBpmnXml(bpmn_xml, logicFlow)
 
 宿主监听插件的 `property:picker` 事件，把事件载荷转换为对话框状态：
 
-| Picker | 宿主组件/处理 | 返回值 |
-|---|---|---|
-| `user` | `UserPickerDialog.vue` | 用户 ID 和名称，支持多选 |
-| `group` | `GroupPickerDialog.vue` | 用户组/部门 ID 和名称，支持多选 |
-| `javaClass` | `JavaClassPickerDialog.vue` | Java 全限定类名 |
-| `process` | `ProcessPickerDialog.vue` | 流程定义 Key |
-| `activity` | 默认由插件内置选择器处理 | 宿主接管时使用载荷的 `options`（`{ value, label }[]`） |
+| Picker      | 宿主组件/处理               | 返回值                                                 |
+| ----------- | --------------------------- | ------------------------------------------------------ |
+| `user`      | `UserPickerDialog.vue`      | 用户 ID 和名称，支持多选                               |
+| `group`     | `GroupPickerDialog.vue`     | 用户组/部门 ID 和名称，支持多选                        |
+| `javaClass` | `JavaClassPickerDialog.vue` | Java 全限定类名                                        |
+| `process`   | `ProcessPickerDialog.vue`   | 流程定义 Key                                           |
+| `activity`  | 默认由插件内置选择器处理    | 宿主接管时使用载荷的 `options`（`{ value, label }[]`） |
 
 确认时调用 `payload.resolve(value, label)`；取消、关闭弹框或路由离开时调用 `payload.cancel()`。`PickerRequestPayload` 携带 `requestId` 和 `options` 并提供 `cancel()`，每个属性面板实例只接受同一目标的最新请求；目标切换、节点删除、面板销毁或显式取消后丢弃旧 `resolve`。插件按面板实例、目标 ID/类型和请求标识校验，切换节点后的迟到 `resolve` 不会写入新对象。插件负责把 value 写入 BPMN 属性，宿主负责查询候选数据和展示选择界面。
 

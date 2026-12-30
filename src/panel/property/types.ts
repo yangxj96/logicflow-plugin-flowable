@@ -1,7 +1,7 @@
 import type { LogicFlow } from "@logicflow/core";
 import { type ProcessModel } from "../../features/context/types";
-import { type PickerType, type Property } from "../../features/schema/types";
-import { type App, type ComputedRef, type Ref, type VNode } from "vue";
+import { type PickerType } from "../../features/schema/types";
+import { type App, type ComputedRef, type Ref } from "vue";
 import { type FormInstance } from "element-plus";
 import { type PickerRequestGuard } from "./picker-request";
 import { type FormSyncController } from "./form-sync";
@@ -89,22 +89,3 @@ export interface PropertyEventOptions {
     state: PropertyPanelState;
     syncForm: FormSyncController;
 }
-
-/**
- * 属性渲染上下文
- */
-export type PropertyRendererContext = {
-    /**
-     * 属性
-     */
-    property: Property;
-    /**
-     * 值
-     */
-    value: unknown;
-};
-
-/**
- * 属性渲染器
- */
-export type PropertyRenderer = (ctx: PropertyRendererContext) => () => VNode;

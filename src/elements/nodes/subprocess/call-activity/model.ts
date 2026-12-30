@@ -17,8 +17,6 @@ export class CallActivityModel extends RectNodeModel {
         this.height = 70;
         this.radius = 8;
         this.resizable = false;
-        this.isAllowIncoming = true;
-        this.isAllowOutgoing = true;
         this.applyConnectRules();
     }
 

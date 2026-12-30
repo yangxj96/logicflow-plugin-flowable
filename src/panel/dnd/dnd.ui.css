@@ -56,6 +56,7 @@
     border-radius: 6px;
     cursor: grab;
     user-select: none;
+    touch-action: none;
 
     background: var(--el-fill-color-blank);
     border: 1px solid var(--el-border-color-light);

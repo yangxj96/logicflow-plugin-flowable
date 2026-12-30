@@ -1,4 +1,21 @@
-import { type ContextMenuItem } from "./types";
+import { type ContextMenuItem, type MenuContext } from "./types";
+
+const DEFAULT_FLOW_GATEWAY_TYPES = new Set(["bpmn:exclusiveGateway", "bpmn:inclusiveGateway"]);
+
+interface GatewayNodeModelLike {
+    id: string;
+    type: string;
+    getData: () => { properties?: { form?: Record<string, unknown> } };
+}
+
+function getDefaultFlowGateway(ctx: MenuContext): GatewayNodeModelLike | undefined {
+    const data = ctx.data as { sourceNodeId?: unknown } | undefined;
+    const sourceId = typeof data?.sourceNodeId === "string" ? data.sourceNodeId : "";
+    if (!sourceId) return undefined;
+    const model = ctx.lf.getNodeModelById(sourceId) as unknown as GatewayNodeModelLike | undefined;
+    if (!model || !DEFAULT_FLOW_GATEWAY_TYPES.has(model.type)) return undefined;
+    return model;
+}
 
 /**
  * node上下文菜单
@@ -22,8 +39,14 @@ export const edgeMenu: ContextMenuItem[] = [
     {
         key: "default",
         label: "设置为默认流",
-        onClick: ({ lf, data }) => {
-            console.log("默认流", lf, data);
+        show: ctx => Boolean(getDefaultFlowGateway(ctx)),
+        onClick: ctx => {
+            const { lf, data } = ctx;
+            if (!data) return;
+            const gateway = getDefaultFlowGateway(ctx);
+            if (!gateway) return;
+            const form = gateway.getData().properties?.form ?? {};
+            lf.setProperties(gateway.id, { form: { ...form, default: data.id } });
         }
     },
     {

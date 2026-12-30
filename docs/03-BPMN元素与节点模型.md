@@ -4,23 +4,23 @@
 
 ## 实际注册矩阵
 
-| 分类 | 中文名称 | LogicFlow 类型 | 基类与特点 |
-|---|---|---|---|
-| 事件 | 开始事件 | `bpmn:startEvent` | `CircleNodeModel`，只出不进，`r = 26`（52×52） |
-| 事件 | 结束事件 | `bpmn:endEvent` | `CircleNodeModel`，只进不出，`r = 26`（52×52） |
-| 事件 | 中间捕获事件 | `bpmn:intermediateCatchEvent` | `CircleNodeModel`，可进可出，`r = 26` |
-| 事件 | 中间抛出事件 | `bpmn:intermediateThrowEvent` | `CircleNodeModel`，可进可出，`r = 26` |
-| 事件 | 边界事件 | `bpmn:boundaryEvent` | `CircleNodeModel`，只出不进，`r = 22`（44×44），通过 `attachedToRef` 归属活动 |
-| 任务 | 接收任务 | `bpmn:receiveTask` | `TaskBaseModel`，120×70 |
-| 任务 | 脚本任务 | `bpmn:scriptTask` | `TaskBaseModel`，120×70 |
-| 任务 | 服务任务 | `bpmn:serviceTask` | `TaskBaseModel`，120×70 |
-| 任务 | 用户任务 | `bpmn:userTask` | `TaskBaseModel`，120×70 |
-| 网关 | 排他网关 | `bpmn:exclusiveGateway` | `GatewayBaseModel`，菱形 + X，`properties.rx/ry = 24` |
-| 网关 | 包容网关 | `bpmn:inclusiveGateway` | `GatewayBaseModel`，菱形 + 圆 |
-| 网关 | 并行网关 | `bpmn:parallelGateway` | `GatewayBaseModel`，菱形 + 加号 |
-| 子流程 | 嵌入式子流程 | `bpmn:subProcess` | `DynamicGroupNodeModel`，200×160，可缩放容器 |
-| 子流程 | 调用活动 | `bpmn:callActivity` | 矩形调用节点，120×70，圆角 8 |
-| 连线 | 顺序流 | `bpmn:sequenceFlow` | 默认边类型 |
+| 分类   | 中文名称     | LogicFlow 类型                | 基类与特点                                                                    |
+| ------ | ------------ | ----------------------------- | ----------------------------------------------------------------------------- |
+| 事件   | 开始事件     | `bpmn:startEvent`             | `CircleNodeModel`，只出不进，`r = 26`（52×52）                                |
+| 事件   | 结束事件     | `bpmn:endEvent`               | `CircleNodeModel`，只进不出，`r = 26`（52×52）                                |
+| 事件   | 中间捕获事件 | `bpmn:intermediateCatchEvent` | `CircleNodeModel`，可进可出，`r = 26`                                         |
+| 事件   | 中间抛出事件 | `bpmn:intermediateThrowEvent` | `CircleNodeModel`，可进可出，`r = 26`                                         |
+| 事件   | 边界事件     | `bpmn:boundaryEvent`          | `CircleNodeModel`，只出不进，`r = 22`（44×44），通过 `attachedToRef` 归属活动 |
+| 任务   | 接收任务     | `bpmn:receiveTask`            | `TaskBaseModel`，120×70                                                       |
+| 任务   | 脚本任务     | `bpmn:scriptTask`             | `TaskBaseModel`，120×70                                                       |
+| 任务   | 服务任务     | `bpmn:serviceTask`            | `TaskBaseModel`，120×70                                                       |
+| 任务   | 用户任务     | `bpmn:userTask`               | `TaskBaseModel`，120×70                                                       |
+| 网关   | 排他网关     | `bpmn:exclusiveGateway`       | `GatewayBaseModel`，菱形 + X，`properties.rx/ry = 24`                         |
+| 网关   | 包容网关     | `bpmn:inclusiveGateway`       | `GatewayBaseModel`，菱形 + 圆                                                 |
+| 网关   | 并行网关     | `bpmn:parallelGateway`        | `GatewayBaseModel`，菱形 + 加号                                               |
+| 子流程 | 嵌入式子流程 | `bpmn:subProcess`             | `DynamicGroupNodeModel`，200×160，可缩放容器                                  |
+| 子流程 | 调用活动     | `bpmn:callActivity`           | 矩形调用节点，120×70，圆角 8                                                  |
+| 连线   | 顺序流       | `bpmn:sequenceFlow`           | 默认边类型                                                                    |
 
 总计为 5 个事件、4 个任务、3 个网关、2 个子流程/调用活动和 1 个顺序流。当前没有原生注册手工任务、业务规则任务、事件网关、Pool、Lane 或 Message Flow。
 
@@ -34,11 +34,13 @@
 
 ## 网关节点
 
-`GatewayBaseModel` 继承 `DiamondNodeModel`，关闭缩放，并在 `initNodeData` 中设置 `properties.rx = 24`、`properties.ry = 24`；`GatewayBaseView` 按选中状态绘制蓝色菱形和子类内部符号。网关的条件和默认路径字段属于 Schema/导出层，而不是单独的网关运行时引擎。
+`GatewayBaseModel` 继承 `DiamondNodeModel`，关闭缩放，并在 `initNodeData` 中设置 `properties.rx = 24`、`properties.ry = 24`；`GatewayBaseView` 按选中状态绘制蓝色菱形和子类内部符号，并保留默认节点文本显示（网关名称可见）。网关的条件和默认路径字段属于 Schema/导出层，而不是单独的网关运行时引擎。
 
 ## 子流程容器
 
-`SubProcessModel` 继承 `DynamicGroupNodeModel`，默认宽 200、高 160，可缩放并允许容纳子节点。插件初始化 `DynamicGroup` 扩展时将 `cascadeDeleteChildren` 设为 `false`，并由子流程模型恢复缩放手柄和锚点样式。
+`SubProcessModel` 继承 `DynamicGroupNodeModel`，默认宽 200、高 160，可缩放并允许容纳子节点；构造时会同步 `width/height`、`expandWidth/expandHeight` 与 `properties.width/height`，折叠/展开后尺寸保持一致。插件初始化 `DynamicGroup` 扩展时将 `cascadeDeleteChildren` 设为 `false`，并由子流程模型恢复缩放手柄和锚点样式。
+
+> 当前版本暂不支持嵌套子流程导出：如果子流程容器内存在子节点，`toBpmnXml()` 会抛出错误而不是把内部节点静默平铺到 `<process>`。
 
 `SubProcessView` 在折叠状态隐藏缩放控件。`expandedSubProcess` 不是独立模型，导入时映射为 `bpmn:subProcess`。
 
@@ -46,12 +48,12 @@
 
 `DND_ITEMS` 的用户可拖拽清单为：
 
-| 分组 | 条目 |
-|---|---|
-| 事件 | 开始、结束、中间捕获、中间抛出、边界 |
-| 任务 | 接收、脚本、服务、用户 |
-| 网关 | 排他、包容、并行 |
-| 子流程 | 嵌入式子流程、调用活动 |
+| 分组   | 条目                                 |
+| ------ | ------------------------------------ |
+| 事件   | 开始、结束、中间捕获、中间抛出、边界 |
+| 任务   | 接收、脚本、服务、用户               |
+| 网关   | 排他、包容、并行                     |
+| 子流程 | 嵌入式子流程、调用活动               |
 
 拖拽时文本作为 LogicFlow 节点文本初始值，元素 Model 初始化时根据 Schema 建立 `properties.form` 与 `properties.schemas`；节点加入画布后属性面板也会调用 `ensureAndSyncForm()` 补齐缺失字段。
 

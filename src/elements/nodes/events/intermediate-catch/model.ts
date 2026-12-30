@@ -17,8 +17,6 @@ export class IntermediateCatchEventModel extends CircleNodeModel {
         super(data, graphModel);
         this.r = 26;
         this.resizable = false;
-        this.isAllowIncoming = true;
-        this.isAllowOutgoing = true;
 
         this.applyConnectRules();
     }

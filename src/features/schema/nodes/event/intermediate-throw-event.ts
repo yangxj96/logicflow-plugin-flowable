@@ -7,13 +7,6 @@ import { type Property } from "../../types";
 export const IntermediateThrowEventSchema: Property[] = [
     ...BaseSchema,
     {
-        field: "timerEventDefinition",
-        label: "定时触发",
-        type: "children",
-        component: "boolean",
-        default: "false"
-    },
-    {
         field: "messageEventDefinition",
         label: "消息触发",
         type: "children",

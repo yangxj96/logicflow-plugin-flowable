@@ -11,8 +11,6 @@ export class GatewayBaseModel extends DiamondNodeModel {
 
         this.resizable = false;
         // 网关允许连入和连出
-        this.isAllowIncoming = true;
-        this.isAllowOutgoing = true;
 
         // 直接在实例上设置连接规则
         this.applyConnectRules();

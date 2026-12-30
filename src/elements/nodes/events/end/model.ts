@@ -19,8 +19,6 @@ export class EndEventModel extends CircleNodeModel {
         this.resizable = false;
 
         // 结束事件：只进不出
-        this.isAllowIncoming = true;
-        this.isAllowOutgoing = false;
 
         // 直接在实例上设置连接规则（避免 LogicFlow 缓存绕过）
         this.applyConnectRules();

@@ -19,7 +19,8 @@ export function createDndPanel(lf: LogicFlow) {
             const activeNames = computed(() => groups.value.map(g => g.group));
 
             // 开始拖拽
-            function startDrag(node: DndNodeMeta, e: MouseEvent) {
+            function startDrag(node: DndNodeMeta, e: PointerEvent) {
+                if (e.button !== 0) return;
                 e.preventDefault();
                 if (!state.lf) return;
 
@@ -37,7 +38,7 @@ export function createDndPanel(lf: LogicFlow) {
                         key: node.type,
                         class: "lf-dnd-grid-item",
                         "data-group": groupName,
-                        onMousedown: (e: MouseEvent) => startDrag(node, e)
+                        onPointerdown: (e: PointerEvent) => startDrag(node, e)
                     },
                     [
                         // 内联 SVG 渲染（继承 CSS color，支持 currentColor）

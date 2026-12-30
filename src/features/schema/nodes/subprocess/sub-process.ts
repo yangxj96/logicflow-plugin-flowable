@@ -18,7 +18,7 @@ export const SubProcessSchema: Property[] = [
         label: "独占模式",
         type: "inline",
         component: "boolean",
-        default: "false"
+        default: "true"
     },
     {
         field: "flowable:multiInstanceType",

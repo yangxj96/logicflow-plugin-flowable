@@ -97,8 +97,10 @@ export default class FlowablePlugin {
     /**
      * 注册插件能力
      */
+    private disposeContextMenu?: () => void;
+
     private initPlugins() {
-        registerContextMenu(this.lf);
+        this.disposeContextMenu = registerContextMenu(this.lf);
 
         // 初始化 DynamicGroup 扩展（子流程容器支持）
         try {
@@ -212,6 +214,9 @@ export default class FlowablePlugin {
             // DynamicGroup 可能未安装
         }
         this.dynamicGroupInstance = undefined;
+
+        this.disposeContextMenu?.();
+        this.disposeContextMenu = undefined;
 
         this.lf.off("graph:rendered", this.onGraphRendered);
         this.lf.off("connection:not-allowed", this.onConnectionNotAllowed);

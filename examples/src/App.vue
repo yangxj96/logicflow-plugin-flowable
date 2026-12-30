@@ -2,7 +2,7 @@
 import LogicFlow from "@logicflow/core";
 import { Control, SelectionSelect } from "@logicflow/extension";
 import "@logicflow/extension/dist/index.css";
-import { onMounted, useTemplateRef } from "vue";
+import { onBeforeUnmount, onMounted, useTemplateRef } from "vue";
 import Flowable from "@yangxj96/logicflow-plugin-flowable";
 import { ElMessage, ElMessageBox } from "element-plus";
 
@@ -10,10 +10,15 @@ const container = useTemplateRef<HTMLDivElement>("container");
 const graph = useTemplateRef<HTMLDivElement>("graph");
 const property = useTemplateRef<HTMLDivElement>("property");
 
-let lf: LogicFlow;
+let lf: LogicFlow | undefined;
+
+onBeforeUnmount(() => {
+    lf?.destroy();
+    lf = undefined;
+});
 
 onMounted(() => {
-    lf = new LogicFlow({
+    const instance = new LogicFlow({
         container: container.value!,
         grid: true,
         history: true,
@@ -31,8 +36,9 @@ onMounted(() => {
             }
         }
     });
+    lf = instance;
 
-    (lf.extension.control as Control)?.addItem({
+    (instance.extension.control as Control)?.addItem({
         key: "import",
         title: "",
         text: "导入",
@@ -42,14 +48,14 @@ onMounted(() => {
         }
     });
 
-    (lf.extension.control as Control)?.addItem({
+    (instance.extension.control as Control)?.addItem({
         key: "export",
         title: "",
         text: "导出",
         iconClass: "lf-control-export",
         onClick: () => {
             try {
-                const xml = Flowable.toBpmnXml(lf);
+                const xml = Flowable.toBpmnXml(instance);
                 console.log(xml);
                 ElMessage.success("已导出到控制台");
             } catch (err: any) {
@@ -61,16 +67,21 @@ onMounted(() => {
         }
     });
 
-    lf.render({});
+    instance.render({});
 
-    lf.on("property:picker", (payload: any) => {
+    instance.on("property:picker", (payload: any) => {
         console.log("[examples] property:picker:", payload);
         const value = window.prompt(`选择 ${payload.pickerType}（field: ${payload.field}）`);
-        if (value) payload.resolve(value);
+        if (value === null) {
+            payload.cancel();
+            return;
+        }
+        payload.resolve(value);
     });
 });
 
 function handleImport() {
+    if (!lf) return;
     const input = document.createElement("input");
     input.type = "file";
     input.accept = ".xml,.bpmn,.bpmn20.xml";
@@ -80,7 +91,7 @@ function handleImport() {
 
         try {
             const xmlString = await file.text();
-            const result = Flowable.fromBpmnXml(xmlString, lf);
+            const result = Flowable.fromBpmnXml(xmlString, lf!);
 
             if (result.success) {
                 ElMessage.success(result.message || "导入成功");

@@ -3,7 +3,13 @@ import { createDndPanel } from "./dnd.ui";
 import { NODE_ICONS, NODE_TYPES } from "../../core/constants";
 import { type DndNodeMeta, type DndPanelOptions } from "./types";
 
-const appMap = new WeakMap<HTMLElement, App>();
+interface DndPanelEntry {
+    lf: DndPanelOptions["lf"];
+    app: App;
+    dispose: () => void;
+}
+
+const appMap = new WeakMap<HTMLElement, DndPanelEntry>();
 
 /**
  * DND 面板句柄
@@ -23,8 +29,12 @@ export interface DndPanelHandle {
 export function registerDndPanel({ lf, container }: DndPanelOptions): DndPanelHandle {
     if (!container) return { dispose: () => {} };
 
-    if (appMap.has(container)) {
-        return { dispose: () => {} };
+    const existing = appMap.get(container);
+    if (existing) {
+        if (existing.lf === lf) {
+            return { dispose: existing.dispose };
+        }
+        existing.dispose();
     }
 
     let disposed = false;
@@ -38,7 +48,7 @@ export function registerDndPanel({ lf, container }: DndPanelOptions): DndPanelHa
         appMap.delete(container);
     };
 
-    appMap.set(container, app);
+    appMap.set(container, { lf, app, dispose });
 
     return { dispose };
 }

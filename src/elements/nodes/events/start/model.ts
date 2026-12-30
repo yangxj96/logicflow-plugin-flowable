@@ -27,8 +27,6 @@ export class StartEventModel extends CircleNodeModel implements PropertyMethod {
         this.resizable = false;
 
         // 开始事件：只出不进
-        this.isAllowIncoming = false;
-        this.isAllowOutgoing = true;
 
         // 直接在实例上设置连接规则（避免 LogicFlow 缓存绕过）
         this.applyConnectRules();

@@ -1,9 +1,10 @@
 import { type App, createApp } from "vue";
 import { type PropertyPanelOptions } from "./types";
 import { createPropertyPanel } from "./property.ui";
-import { registerDefaultsRenderer } from "./renderer";
+import type LogicFlow from "@logicflow/core";
 
 interface PropertyPanelEntry {
+    lf: LogicFlow;
     app: App;
     flush: () => void;
     dispose: () => void;
@@ -40,7 +41,11 @@ export function registerPropertyPanel({ lf, container, pickers }: PropertyPanelO
 
     const existing = appMap.get(container);
     if (existing) {
-        return { flush: existing.flush, dispose: () => {} };
+        if (existing.lf === lf) {
+            return { flush: existing.flush, dispose: existing.dispose };
+        }
+        // 容器被新的 LogicFlow 实例复用：先释放旧面板再挂载
+        existing.dispose();
     }
 
     let disposed = false;
@@ -52,10 +57,8 @@ export function registerPropertyPanel({ lf, container, pickers }: PropertyPanelO
     const app = createApp(createPropertyPanel(lf, pickers ?? [], control));
     app.mount(container);
 
-    // 注册节点渲染器
-    registerDefaultsRenderer();
-
     const entry: PropertyPanelEntry = {
+        lf,
         app,
         flush: () => {
             if (!disposed) control.flush();

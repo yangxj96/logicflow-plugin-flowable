@@ -19,8 +19,6 @@ export class BoundaryEventModel extends CircleNodeModel {
         this.resizable = false;
 
         // 边界事件：只出不进
-        this.isAllowIncoming = false;
-        this.isAllowOutgoing = true;
 
         this.applyConnectRules();
     }

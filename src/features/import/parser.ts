@@ -6,8 +6,12 @@ import { getProcessContext } from "../context/process";
 import { BpmnIdGenerator } from "../../helper/id-generator";
 import { type BpmnProperties, type FormModel } from "../../core/domain-types";
 import { NODE_TYPES } from "../../core/constants";
-import { getNodeDisplayName } from "../activity";
+import { getNodeDisplayName, isActivityNodeType } from "../activity";
 
+const BPMN_NS = "http://www.omg.org/spec/BPMN/20100524/MODEL";
+const BPMNDI_NS = "http://www.omg.org/spec/BPMN/20100524/DI";
+const DC_NS = "http://www.omg.org/spec/DD/20100524/DC";
+const DI_NS = "http://www.omg.org/spec/DD/20100524/DI";
 const FLOWABLE_NS = "http://flowable.org/bpmn";
 const DEFAULT_TARGET_NAMESPACE = "http://flowable.org/process";
 
@@ -59,7 +63,7 @@ export function fromBpmnXml(xmlString: string, lf: LogicFlow): ImportResult {
 
     // 2. 验证根元素
     const definitions = doc.documentElement;
-    if (!definitions || definitions.localName !== "definitions") {
+    if (!definitions || definitions.localName !== "definitions" || !hasNamespace(definitions, BPMN_NS)) {
         return { success: false, message: "不是合法的 BPMN 2.0 文件：缺少 <definitions> 根元素" };
     }
 
@@ -72,7 +76,9 @@ export function fromBpmnXml(xmlString: string, lf: LogicFlow): ImportResult {
     // 4. 获取流程属性
     const processId = processEl.getAttribute("id") || BpmnIdGenerator.generate("process");
     const processName = processEl.getAttribute("name") || "导入流程";
-    const isExecutable = processEl.getAttribute("isExecutable") !== "false";
+    const isExecutableAttr = processEl.getAttribute("isExecutable");
+    const isExecutable =
+        isExecutableAttr === null ? true : !["false", "0"].includes(isExecutableAttr.trim().toLowerCase());
     const rawNamespace = (definitions.getAttribute("targetNamespace") ?? "").trim();
     const processCategory = rawNamespace === DEFAULT_TARGET_NAMESPACE ? "" : rawNamespace;
     const processDocumentation = findChildElement(processEl, "documentation")?.textContent ?? "";
@@ -81,18 +87,30 @@ export function fromBpmnXml(xmlString: string, lf: LogicFlow): ImportResult {
     const nodes: ImportedNode[] = [];
     const edges: ImportedEdge[] = [];
     const usedIds = new Set<string>();
+    const nodeElements: Element[] = [];
+    const flowElements: Element[] = [];
 
     for (const el of processEl.children) {
         // 使用 localName 去除命名空间前缀（e.g. bpmn:startEvent → startEvent）
         const tagName = el.localName || el.tagName;
-        if (!VALID_FLOW_ELEMENTS.has(tagName)) continue;
-
+        if (!hasNamespace(el, BPMN_NS) || !VALID_FLOW_ELEMENTS.has(tagName)) continue;
         if (tagName === "sequenceFlow") {
-            const edge = parseSequenceFlow(el, usedIds);
-            if (edge) edges.push(edge);
+            flowElements.push(el);
         } else {
-            const node = parseFlowNode(el, tagName, usedIds);
-            if (node) nodes.push(node);
+            nodeElements.push(el);
+        }
+    }
+
+    // 先解析节点并记录原始 ID → 最终 ID 映射，供连线与引用字段重映射
+    const nodeIdMap = new Map<string, string>();
+    for (const el of nodeElements) {
+        const tagName = el.localName || el.tagName;
+        const originalId = el.getAttribute("id") ?? "";
+        const node = parseFlowNode(el, tagName, usedIds);
+        if (!node) continue;
+        nodes.push(node);
+        if (originalId && !nodeIdMap.has(originalId)) {
+            nodeIdMap.set(originalId, node.id);
         }
     }
 
@@ -100,17 +118,50 @@ export function fromBpmnXml(xmlString: string, lf: LogicFlow): ImportResult {
         return { success: false, message: "流程中没有任何节点元素" };
     }
 
-    // 边界事件回填宿主显示名称，属性面板可直接显示节点名称而不是原始 id
+    const edgeIdMap = new Map<string, string>();
+    for (const el of flowElements) {
+        const originalId = el.getAttribute("id") ?? "";
+        const edge = parseSequenceFlow(el, usedIds, nodeIdMap);
+        if (!edge) continue;
+        edges.push(edge);
+        if (originalId && !edgeIdMap.has(originalId)) {
+            edgeIdMap.set(originalId, edge.id);
+        }
+    }
+
+    // 重映射节点上的引用字段（边界宿主、网关默认流）
+    for (const node of nodes) {
+        const form = (node.properties as BpmnProperties | undefined)?.form;
+        if (!form) continue;
+        if (typeof form.attachedToRef === "string" && form.attachedToRef) {
+            form.attachedToRef = nodeIdMap.get(form.attachedToRef) ?? form.attachedToRef;
+        }
+        if (typeof form.default === "string" && form.default) {
+            form.default = edgeIdMap.get(form.default) ?? form.default;
+        }
+    }
+
+    // 边界事件校验宿主并回填显示名称
     for (const node of nodes) {
         if (node.type !== NODE_TYPES.BOUNDARY_EVENT) continue;
         const form = (node.properties as BpmnProperties | undefined)?.form;
         if (!form) continue;
-        const attachedToRef = form.attachedToRef;
-        if (typeof attachedToRef !== "string" || !attachedToRef) continue;
-        const host = nodes.find(item => item.id === attachedToRef);
-        if (host) {
-            form.attachedToRefLabel = getNodeDisplayName(host);
+        const nodeName = String(form.name || node.id);
+        const attachedToRef = typeof form.attachedToRef === "string" ? form.attachedToRef.trim() : "";
+        if (!attachedToRef) {
+            console.warn(`[flowable] 边界事件「${nodeName}」缺少宿主活动 attachedToRef`);
+            continue;
         }
+        const host = nodes.find(item => item.id === attachedToRef);
+        if (!host) {
+            console.warn(`[flowable] 边界事件「${nodeName}」的宿主活动不存在：${attachedToRef}`);
+            continue;
+        }
+        if (!isActivityNodeType(host.type)) {
+            console.warn(`[flowable] 边界事件「${nodeName}」只能附加到任务、子流程等活动节点`);
+            continue;
+        }
+        form.attachedToRefLabel = getNodeDisplayName(host);
     }
 
     // 过滤引用了未导入节点的悬空连线，避免 lf.render 创建边时异常
@@ -190,7 +241,7 @@ function dedupeAttrs(xml: string): string {
     };
 
     while (i < len) {
-        if (xml[i] !== "<") {
+        if (xml.charAt(i) !== "<") {
             const next = xml.indexOf("<", i);
             const end = next === -1 ? len : next;
             out += xml.slice(i, end);
@@ -216,7 +267,7 @@ function dedupeAttrs(xml: string): string {
             let quote = "";
             let depth = 0;
             while (j < len) {
-                const c = xml[j];
+                const c = xml.charAt(j);
                 if (quote) {
                     if (c === quote) quote = "";
                 } else if (c === '"' || c === "'") {
@@ -235,7 +286,7 @@ function dedupeAttrs(xml: string): string {
             i = j;
             continue;
         }
-        if (xml[i + 1] === "/") {
+        if (xml.charAt(i + 1) === "/") {
             const endIndex = xml.indexOf(">", i + 2);
             const end = endIndex === -1 ? len : endIndex + 1;
             out += xml.slice(i, end);
@@ -245,7 +296,7 @@ function dedupeAttrs(xml: string): string {
 
         // 解析真实开始标签
         let j = i + 1;
-        while (j < len && !/[\s/>]/.test(xml[j])) j++;
+        while (j < len && !/[\s/>]/.test(xml.charAt(j))) j++;
         const tagName = xml.slice(i + 1, j);
         if (!tagName) {
             out += "<";
@@ -260,14 +311,14 @@ function dedupeAttrs(xml: string): string {
         let malformed = false;
 
         while (cursor < len) {
-            while (cursor < len && /\s/.test(xml[cursor])) cursor++;
+            while (cursor < len && /\s/.test(xml.charAt(cursor))) cursor++;
             if (cursor >= len) break;
-            if (xml[cursor] === ">") {
+            if (xml.charAt(cursor) === ">") {
                 cursor++;
                 closed = true;
                 break;
             }
-            if (xml[cursor] === "/" && xml[cursor + 1] === ">") {
+            if (xml.charAt(cursor) === "/" && xml.charAt(cursor + 1) === ">") {
                 cursor += 2;
                 closed = true;
                 selfClosing = true;
@@ -275,27 +326,27 @@ function dedupeAttrs(xml: string): string {
             }
 
             const nameStart = cursor;
-            while (cursor < len && !/[\s=/>]/.test(xml[cursor])) cursor++;
+            while (cursor < len && !/[\s=/>]/.test(xml.charAt(cursor))) cursor++;
             const name = xml.slice(nameStart, cursor);
             if (!name) {
                 malformed = true;
                 break;
             }
-            while (cursor < len && /\s/.test(xml[cursor])) cursor++;
-            if (xml[cursor] !== "=") {
+            while (cursor < len && /\s/.test(xml.charAt(cursor))) cursor++;
+            if (xml.charAt(cursor) !== "=") {
                 malformed = true;
                 break;
             }
             cursor++;
-            while (cursor < len && /\s/.test(xml[cursor])) cursor++;
-            const quote = xml[cursor];
+            while (cursor < len && /\s/.test(xml.charAt(cursor))) cursor++;
+            const quote = xml.charAt(cursor);
             if (quote !== '"' && quote !== "'") {
                 malformed = true;
                 break;
             }
             cursor++;
             const valueStart = cursor;
-            while (cursor < len && xml[cursor] !== quote) cursor++;
+            while (cursor < len && xml.charAt(cursor) !== quote) cursor++;
             if (cursor >= len) {
                 malformed = true;
                 break;
@@ -339,11 +390,18 @@ function dedupeAttrs(xml: string): string {
  */
 function findProcessElement(definitions: Element): Element | null {
     for (const child of definitions.children) {
-        if (child.localName === "process") {
+        if (child.localName === "process" && hasNamespace(child, BPMN_NS)) {
             return child;
         }
     }
     return null;
+}
+
+/**
+ * 判断元素是否属于指定命名空间（兼容无命名空间 XML）
+ */
+function hasNamespace(el: Element, namespace: string): boolean {
+    return !el.namespaceURI || el.namespaceURI === namespace;
 }
 
 /**
@@ -414,8 +472,22 @@ function applySchemaFieldsFromXml(el: Element, schemas: Property[], form: FormMo
             if (childTag === "terminateAll") childTag = "terminateEventDefinition";
             const child = findChildElement(el, childTag);
             if (child) {
-                // 布尔型子元素只表示开关状态，与面板/schema 默认值一致存为字符串 "true"/"false"
-                form[schema.field] = schema.component === "boolean" ? "true" : child.textContent || "";
+                if (schema.component === "boolean") {
+                    // 布尔型子元素只用 "true"/"false" 表示开关状态
+                    form[schema.field] = "true";
+                    // 含属性或嵌套内容的子元素原样保存 XML，避免往返丢失定时/消息/错误等配置
+                    const hasDetails =
+                        child.attributes.length > 0 ||
+                        child.children.length > 0 ||
+                        (child.textContent ?? "").trim() !== "";
+                    if (hasDetails && typeof XMLSerializer !== "undefined") {
+                        const rawChildren = (form.__rawChildren as Record<string, string> | undefined) ?? {};
+                        rawChildren[schema.field] = new XMLSerializer().serializeToString(child);
+                        form.__rawChildren = rawChildren;
+                    }
+                } else {
+                    form[schema.field] = child.textContent || "";
+                }
             }
         }
     }
@@ -424,9 +496,9 @@ function applySchemaFieldsFromXml(el: Element, schemas: Property[], form: FormMo
 /**
  * 查找子元素（支持带或不带命名空间）
  */
-function findChildElement(parent: Element, localName: string): Element | null {
+function findChildElement(parent: Element, localName: string, namespace = BPMN_NS): Element | null {
     for (const child of parent.children) {
-        if (child.localName === localName) {
+        if (child.localName === localName && hasNamespace(child, namespace)) {
             return child;
         }
     }
@@ -436,11 +508,13 @@ function findChildElement(parent: Element, localName: string): Element | null {
 /**
  * 解析 sequenceFlow
  */
-function parseSequenceFlow(el: Element, usedIds: Set<string>): ImportedEdge | null {
-    const sourceRef = el.getAttribute("sourceRef");
-    const targetRef = el.getAttribute("targetRef");
+function parseSequenceFlow(el: Element, usedIds: Set<string>, nodeIdMap: Map<string, string>): ImportedEdge | null {
+    const rawSourceRef = el.getAttribute("sourceRef");
+    const rawTargetRef = el.getAttribute("targetRef");
 
-    if (!sourceRef || !targetRef) return null;
+    if (!rawSourceRef || !rawTargetRef) return null;
+    const sourceRef = nodeIdMap.get(rawSourceRef) ?? rawSourceRef;
+    const targetRef = nodeIdMap.get(rawTargetRef) ?? rawTargetRef;
 
     let id = el.getAttribute("id");
     if (!id || usedIds.has(id)) {
@@ -493,18 +567,18 @@ function readBpmnDi(definitions: Element): BpmnDiPositions {
     const shapes = new Map<string, { x: number; y: number; width: number; height: number }>();
     const edges = new Map<string, BpmnPoint[]>();
 
-    const diagram = findChildElement(definitions, "BPMNDiagram");
+    const diagram = findChildElement(definitions, "BPMNDiagram", BPMNDI_NS);
     if (!diagram) return { shapes, edges };
 
-    const plane = findChildElement(diagram, "BPMNPlane");
+    const plane = findChildElement(diagram, "BPMNPlane", BPMNDI_NS);
     if (!plane) return { shapes, edges };
 
     for (const child of plane.children) {
-        if (child.localName === "BPMNShape") {
+        if (child.localName === "BPMNShape" && hasNamespace(child, BPMNDI_NS)) {
             const bpmnElement = child.getAttribute("bpmnElement");
             if (!bpmnElement) continue;
 
-            const bounds = findChildElement(child, "Bounds");
+            const bounds = findChildElement(child, "Bounds", DC_NS);
             if (!bounds) continue;
 
             const x = parseFloat(bounds.getAttribute("x") ?? "0");
@@ -518,13 +592,13 @@ function readBpmnDi(definitions: Element): BpmnDiPositions {
             continue;
         }
 
-        if (child.localName !== "BPMNEdge") continue;
+        if (child.localName !== "BPMNEdge" || !hasNamespace(child, BPMNDI_NS)) continue;
 
         const bpmnElement = child.getAttribute("bpmnElement");
         if (!bpmnElement) continue;
 
         const waypoints = Array.from(child.children)
-            .filter(waypoint => waypoint.localName === "waypoint")
+            .filter(waypoint => waypoint.localName === "waypoint" && hasNamespace(waypoint, DI_NS))
             .map(waypoint => ({
                 x: parseFloat(waypoint.getAttribute("x") ?? ""),
                 y: parseFloat(waypoint.getAttribute("y") ?? "")

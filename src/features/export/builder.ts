@@ -17,6 +17,20 @@ const DI_NS = "http://www.omg.org/spec/DD/20100524/DI";
 const DC_NS = "http://www.omg.org/spec/DD/20100524/DC";
 const XSI_NS = "http://www.w3.org/2001/XMLSchema-instance";
 
+/** 事件定义开关字段（含结束事件的终止定义） */
+const EVENT_DEFINITION_FIELDS = new Set([
+    "timerEventDefinition",
+    "messageEventDefinition",
+    "signalEventDefinition",
+    "errorEventDefinition",
+    "terminateAll"
+]);
+
+interface ExportPoint {
+    x: number;
+    y: number;
+}
+
 /**
  * 构建缩进
  */
@@ -58,11 +72,17 @@ function buildAttributes(form: FormModel, schemas: Property[]): string {
         // id / name 始终输出（BPMN 必要属性），其他空值跳过
         if (value == null || value === "") continue;
 
-        if (!isRequired && (value === false || value === "false")) {
-            // 默认值为 true 的布尔属性必须显式输出 false，
-            // 否则省略后会被 BPMN 默认语义解释为 true。
-            const mustEmitFalse = schema.component === "boolean" && schema.default === "true";
-            if (!mustEmitFalse) continue;
+        if (!isRequired) {
+            const isBoolean = schema.component === "boolean";
+            if (isBoolean) {
+                // 默认值为 true 的布尔属性必须显式输出 false，
+                // 否则省略后会被 BPMN 默认语义解释为 true；其他布尔 false 跳过。
+                const isFalseValue = value === false || value === "false";
+                const mustEmitFalse = schema.default === "true";
+                if (isFalseValue && !mustEmitFalse) continue;
+            } else if (value === false) {
+                continue;
+            }
         }
 
         const attrName = fieldToAttrName(schema.field);
@@ -97,15 +117,27 @@ function buildChildren(form: FormModel, schemas: Property[], level: number): str
 
     // conditionExpression 需要 xsi:type 属性
     const CONDITION_EXPRESSION_FIELDS = new Set(["conditionExpression"]);
+    const rawChildren = form.__rawChildren as Record<string, string> | undefined;
+    const isDocumentationField = (field: string) => field === "document" || field === "documentation";
 
-    for (const schema of schemas) {
-        if (schema.type !== "children") continue;
+    // BPMN BaseElement 要求 documentation 位于扩展内容之前
+    const childSchemas = schemas
+        .filter(schema => schema.type === "children")
+        .sort((a, b) => Number(isDocumentationField(b.field)) - Number(isDocumentationField(a.field)));
 
+    for (const schema of childSchemas) {
         const value = form[schema.field];
         if (value == null || value === "" || value === false) continue;
         // 布尔型子元素的表单值与 schema 默认值均为字符串 "true"/"false"，
         // false 表示不启用对应子元素，不能输出。
         if (schema.component === "boolean" && value === "false") continue;
+
+        // 导入时保留了原始子元素 XML 的事件定义，优先原样输出
+        const rawXml = rawChildren?.[schema.field];
+        if (rawXml) {
+            lines.push(`${indent(level)}${rawXml}`);
+            continue;
+        }
 
         // 事件定义：输出为空元素
         if (EVENT_DEFINITIONS.has(schema.field)) {
@@ -123,7 +155,7 @@ function buildChildren(form: FormModel, schemas: Property[], level: number): str
         if (CONDITION_EXPRESSION_FIELDS.has(schema.field)) {
             if (schema.cdata) {
                 lines.push(
-                    `${indent(level)}<conditionExpression xsi:type="tFormalExpression"><![CDATA[${value}]]></conditionExpression>`
+                    `${indent(level)}<conditionExpression xsi:type="tFormalExpression">${wrapCdata(value)}</conditionExpression>`
                 );
             } else {
                 lines.push(
@@ -136,14 +168,21 @@ function buildChildren(form: FormModel, schemas: Property[], level: number): str
         const tagName = fieldToAttrName(schema.field);
 
         if (schema.cdata) {
-            // CDATA 包裹：内容不转义，直接包裹在 <![CDATA[...]]> 中
-            lines.push(`${indent(level)}<${tagName}><![CDATA[${value}]]></${tagName}>`);
+            // CDATA 包裹：拆分内容中的 ]]>，避免提前闭合 CDATA
+            lines.push(`${indent(level)}<${tagName}>${wrapCdata(value)}</${tagName}>`);
         } else {
             lines.push(`${indent(level)}<${tagName}>${escapeXml(String(value))}</${tagName}>`);
         }
     }
 
     return lines.join("\n");
+}
+
+/**
+ * 序列化 CDATA 内容（拆分非法的 `]]>`）
+ */
+function wrapCdata(value: unknown): string {
+    return `<![CDATA[${String(value ?? "").replace(/]]>/g, "]]]]><![CDATA[>")}]]>`;
 }
 
 /**
@@ -247,7 +286,37 @@ export function toBpmnXml(lf: LogicFlow): string {
     // 直接从 graphModel 的 model 实例获取最新数据（包含用户通过属性面板修改的 properties.form）
     const graphModel = lf.graphModel;
     const nodes = graphModel.nodes.map(model => model.getData());
-    const edges = graphModel.edges.map(model => model.getData());
+    const rawEdgePoints = new Map<string, ExportPoint[]>();
+    const edges = graphModel.edges.map(model => {
+        const data = model.getData();
+        const points = (model as unknown as { pointsList?: unknown }).pointsList;
+        if (Array.isArray(points) && points.length >= 2 && data?.id) {
+            const normalizedPoints = points
+                .filter(
+                    (point): point is ExportPoint =>
+                        Boolean(point) && typeof point.x === "number" && typeof point.y === "number"
+                )
+                .map(point => ({ x: point.x, y: point.y }));
+            if (normalizedPoints.length >= 2) {
+                rawEdgePoints.set(String(data.id), normalizedPoints);
+            }
+        }
+        return data;
+    });
+
+    // 暂不支持嵌套子流程导出：禁止把子流程内部节点静默平铺到 process
+    const nestedGroupNode = nodes.find(node => {
+        const children = (node as unknown as { children?: unknown }).children;
+        return Array.isArray(children) && children.length > 0;
+    });
+    if (nestedGroupNode) {
+        const name = String(
+            getTextValue(nestedGroupNode.text) ??
+                (nestedGroupNode.properties as BpmnProperties | undefined)?.form?.name ??
+                nestedGroupNode.id
+        );
+        throw new Error(`当前版本暂不支持导出包含子节点的子流程（"${name}"），请先将子节点移出子流程容器`);
+    }
 
     // 获取流程上下文
     const process = getProcessContext(lf);
@@ -263,10 +332,13 @@ export function toBpmnXml(lf: LogicFlow): string {
         return { ...node, id };
     });
     const edgeIdMap = new Map<string, string>();
+    const edgeWaypointMap = new Map<string, ExportPoint[]>();
     const normalizedEdges = edges.map(edge => {
         const originalId = String(edge.id ?? "");
         const id = normalizeUniqueBpmnId(edge.id, "edge", usedIds, true);
         if (originalId) edgeIdMap.set(originalId, id);
+        const points = rawEdgePoints.get(originalId);
+        if (points) edgeWaypointMap.set(id, points);
         return {
             ...edge,
             id,
@@ -342,6 +414,16 @@ export function toBpmnXml(lf: LogicFlow): string {
             form.attachedToRef = hostId;
         }
 
+        // 一个事件只能启用一个事件定义
+        const enabledEventDefinitions = schemas.filter(schema => {
+            if (!EVENT_DEFINITION_FIELDS.has(schema.field) || schema.component !== "boolean") return false;
+            const value = form[schema.field];
+            return value === true || value === "true";
+        });
+        if (enabledEventDefinitions.length > 1) {
+            throw new Error(`事件「${String(form.name || node.id)}」只能启用一个事件定义`);
+        }
+
         // 网关默认流引用随导出边 ID 规范化并校验必须是当前网关的出线
         if (schemas.some(schema => schema.field === "default" && schema.type === "inline")) {
             const rawDefault = String(form.default ?? "").trim();
@@ -389,7 +471,7 @@ export function toBpmnXml(lf: LogicFlow): string {
 
     // BPMN DI（位置信息）
     lines.push("");
-    lines.push(buildBpmnDi(processId, normalizedNodes, normalizedEdges));
+    lines.push(buildBpmnDi(processId, normalizedNodes, normalizedEdges, edgeWaypointMap));
 
     // 关闭 definitions
     lines.push(`</definitions>`);
@@ -424,10 +506,26 @@ function getNodeSize(node: LogicFlow.NodeData): { width: number; height: number 
     return { width, height };
 }
 
+function isExportPoint(value: unknown): value is ExportPoint {
+    if (!value || typeof value !== "object") return false;
+    const point = value as { x?: unknown; y?: unknown };
+    return (
+        typeof point.x === "number" &&
+        typeof point.y === "number" &&
+        Number.isFinite(point.x) &&
+        Number.isFinite(point.y)
+    );
+}
+
 /**
  * 构建 BPMN DI 段（节点坐标 + 连线路径点）
  */
-function buildBpmnDi(processId: string, nodes: LogicFlow.NodeData[], edges: LogicFlow.EdgeData[]): string {
+function buildBpmnDi(
+    processId: string,
+    nodes: LogicFlow.NodeData[],
+    edges: LogicFlow.EdgeData[],
+    edgeWaypoints?: Map<string, ExportPoint[]>
+): string {
     const lines: string[] = [];
     lines.push(`${indent(1)}<bpmndi:BPMNDiagram>`);
     lines.push(`${indent(2)}<bpmndi:BPMNPlane bpmnElement="${escapeXml(processId)}">`);
@@ -456,22 +554,31 @@ function buildBpmnDi(processId: string, nodes: LogicFlow.NodeData[], edges: Logi
 
         const source = nodes.find(node => node.id === edge.sourceNodeId);
         const target = nodes.find(node => node.id === edge.targetNodeId);
+        if (!source || !target) continue;
 
-        if (source && target) {
-            const { width: sourceWidth, height: sourceHeight } = getNodeSize(source);
-            const { width: targetWidth, height: targetHeight } = getNodeSize(target);
-            const sx = Math.round((source.x ?? 0) + sourceWidth / 2);
-            const sy = Math.round((source.y ?? 0) + sourceHeight / 2);
-            const tx = Math.round((target.x ?? 0) + targetWidth / 2);
-            const ty = Math.round((target.y ?? 0) + targetHeight / 2);
-
-            lines.push(
-                `${indent(3)}<bpmndi:BPMNEdge id="edge-${escapeXml(edge.id)}" bpmnElement="${escapeXml(edge.id)}">`
-            );
-            lines.push(`${indent(4)}<di:waypoint x="${sx}" y="${sy}" />`);
-            lines.push(`${indent(4)}<di:waypoint x="${tx}" y="${ty}" />`);
-            lines.push(`${indent(3)}</bpmndi:BPMNEdge>`);
+        const explicitWaypoints = edgeWaypoints?.get(edge.id);
+        let waypoints: ExportPoint[];
+        if (explicitWaypoints && explicitWaypoints.length >= 2) {
+            waypoints = explicitWaypoints;
+        } else {
+            const rawEdge = edge as unknown as { startPoint?: unknown; endPoint?: unknown };
+            if (isExportPoint(rawEdge.startPoint) && isExportPoint(rawEdge.endPoint)) {
+                waypoints = [rawEdge.startPoint, rawEdge.endPoint];
+            } else {
+                const { width: sourceWidth } = getNodeSize(source);
+                const { width: targetWidth } = getNodeSize(target);
+                waypoints = [
+                    { x: (source.x ?? 0) + sourceWidth / 2, y: source.y ?? 0 },
+                    { x: (target.x ?? 0) - targetWidth / 2, y: target.y ?? 0 }
+                ];
+            }
         }
+
+        lines.push(`${indent(3)}<bpmndi:BPMNEdge id="edge-${escapeXml(edge.id)}" bpmnElement="${escapeXml(edge.id)}">`);
+        for (const point of waypoints) {
+            lines.push(`${indent(4)}<di:waypoint x="${Math.round(point.x)}" y="${Math.round(point.y)}" />`);
+        }
+        lines.push(`${indent(3)}</bpmndi:BPMNEdge>`);
     }
 
     lines.push(`${indent(2)}</bpmndi:BPMNPlane>`);
